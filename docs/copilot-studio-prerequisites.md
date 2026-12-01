@@ -13,25 +13,27 @@ ZIP 包），确定性计算（计费重量、附加费、费率比对）做成�
 
 ---
 
-## 问题 1（最关键）· 自建 MCP server 能否被 Copilot Studio 访问
+## 问题 1 · ~~自建 MCP server 能否被访问~~ —— 已有答案：不能
 
-**问：** 我们能否在公司环境里部署一个 HTTPS 服务，并让 Copilot Studio 的 agent 作为 MCP
-server 调用它？具体需要确认：
+**结论（2026-12-01）：** 自建 MCP 必须部署在公司服务器内、与外部 Claude 隔绝，因此此路不通。
+**不需要再回答这一条。**
 
-| 要点 | 我们的需求 | 依据 |
+架构已相应调整：确定性计算改为 **agent flow**（Power Automate 云流），资产以文件形式存在
+GitHub，用 `pac copilot` 双向同步。设计见 `docs/agent-flows.md`。
+
+由此产生的新请求，都比原来那条轻得多：
+
+| # | 请求 | 为什么 |
 |---|---|---|
-| 传输协议 | 必须是 **Streamable HTTP**。SSE 自 2025-08 起 Copilot Studio 已不支持 | Learn: *Connect your agent to an existing MCP server* |
-| 可达性 | Copilot Studio 是云服务，需要能发起到我们服务的出站请求 | 同上 |
-| 私有网络 | 社区反馈称部署在 Azure 私有网络内的自建 MCP server **无法**被直连。**这一条请你们确认**，我们没有权威来源 | 社区问答，未经官方确认 |
-| 认证 | 支持 None / **API key** / **OAuth 2.0**（动态发现 DCR、动态、手工配置三种）。我们倾向 OAuth 2.0 | Learn 同页 |
-| 注册路径 | 另有企业路径：用 **Agent 365 CLI** 注册 BYO MCP server → M365 管理中心审批 + Entra 授权 → 最多 30 分钟后在环境中可见。**这条路径是否是你们希望我们走的？** | Learn 同页 |
+| 1a | 开发者本机可安装 **Power Platform CLI (`pac`)**，并对 DEV 环境有 maker 权限 | `pac copilot clone/pull/push` 是同步机制。它走的是常规 Dataverse 认证，不需要开放任何入站端口 |
+| 1b | **DEV / TEST / PROD 三套环境**，以及 TEST/PROD 的 solution 导入权限 | DEV 用 push 同步；下游用 `pac copilot pack` + `pac solution import`，不在下游环境手改 |
+| 1c | Dataverse **建表权限**（5 张表，见 `docs/agent-flows.md` §5） | 费率卡、附加费通告、核对记录。**记录全部留在租户内**，这正是隔绝要求想要的结果 |
+| 1d | GitHub Actions 里跑 `pac` 所需的**服务主体**（client id + secret，或联合凭据） | 做到「合并到 main 即部署到 TEST」。若公司不允许，可退化为人工 `pac copilot push` |
 
-**为什么重要：** MCP 是唯一能让同一套计算逻辑同时服务开发环境（Claude Code）和生产环境
-（Copilot Studio）的机制。单元测试、审计日志、版本管理都留在我们自己的代码库里。
-
-**如果答案是「否」：** 计算逻辑要改用 Power Automate 的 agent flow 或 Power Platform 自定义
-连接器后端重写一遍，并且要分别为两个平台维护两份实现。这会显著增加工作量，也会让「同一套
-逻辑两边跑」的保证失效。**所以这一条请优先回答。**
+> 顺带说明：我们**没有**采用 Dataverse Git 集成。它的 GitHub 提供方目前仍是预览（2026-08-31
+> 起），且需要托管环境 + GitHub App + 私钥存 Azure Key Vault。`pac copilot` 是 GA 且前置条件
+> 轻得多。如果你们已经在用 Azure DevOps 做 Power Platform 的源码管理，请告诉我们 ——
+> 那条路是 GA 的，我们可以改成那套。
 
 ---
 
@@ -84,5 +86,8 @@ Copilot Studio 的模型列表中，Claude Sonnet 4.6 / Opus 4.6 / 4.7 均为 GA
 ## 我们这边的状态
 
 - Phase 0（计费口径修正）已完成。
-- Phase 1（评测基建）已完成：12 个用例、双臂基线、grader 全部可回归。
-- Phase 2（三层分离 + MCP server）即将开始，**问题 1 的答案直接决定这部分怎么写**。
+- Phase 1（评测基建）已完成：12 个用例、双臂基线（平均 Δ +0.32）、grader 全部可回归。
+- Phase 2（计算层）设计已定稿：7 个流的契约、37 条共享测试向量、Python 参考实现（66 项
+  pytest，0.07 秒）。**仍需上面 1a–1d 才能在租户内实现与验收。**
+- 现在最可能卡住我们的是 **1a 和 1c**（pac CLI 与建表权限）。问题 2、3 不阻塞设计，但
+  在 agent 真正跑起来之前必须有答案。

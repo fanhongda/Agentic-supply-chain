@@ -1,0 +1,253 @@
+# Shared test vectors — THE CONTRACT between the Python reference implementation
+# and the agent flow expressions built in Copilot Studio.
+#
+# Change a pricing rule by changing this file FIRST, then both implementations.
+# `evals_case` links a vector to the eval corpus case whose arithmetic it pins,
+# so a number here can be traced to the invoice fixture that exercises it.
+
+billed_weight:
+  - name: volumetric wins, rounds up to the 0.5 kg increment
+    evals_case: c11-air-rounding-legit
+    pieces: [{actual_kg: 50.0, l_cm: 95, w_cm: 60, h_cm: 55}]
+    divisor: 6000
+    increment_kg: 0.5
+    expect: {chargeable_kg: 52.25, billed_kg: 52.5}
+
+  - name: actual wins and is already a multiple — must NOT gain an increment
+    evals_case: c03-air-clean
+    pieces: [{actual_kg: 140.0, l_cm: 120, w_cm: 80, h_cm: 75}]
+    divisor: 6000
+    increment_kg: 0.5
+    expect: {chargeable_kg: 140.0, billed_kg: 140.0}
+
+  - name: exact multiple boundary
+    pieces: [{actual_kg: 52.5, l_cm: 1, w_cm: 1, h_cm: 1}]
+    divisor: 6000
+    increment_kg: 0.5
+    expect: {chargeable_kg: 52.5, billed_kg: 52.5}
+
+  - name: contractual divisor 6000 gives 20.0 kg
+    evals_case: c04-express-wrong-divisor
+    pieces: [{actual_kg: 15.0, l_cm: 60, w_cm: 50, h_cm: 40}]
+    divisor: 6000
+    increment_kg: 0.5
+    expect: {chargeable_kg: 20.0, billed_kg: 20.0}
+
+  - name: divisor 5000 gives 24.0 kg — the overcharge the carrier billed
+    evals_case: c04-express-wrong-divisor
+    pieces: [{actual_kg: 15.0, l_cm: 60, w_cm: 50, h_cm: 40}]
+    divisor: 5000
+    increment_kg: 0.5
+    expect: {chargeable_kg: 24.0, billed_kg: 24.0}
+
+  - name: two pieces, actual wins on both
+    evals_case: c01-express-clean
+    pieces: [{actual_kg: 8.0, l_cm: 40, w_cm: 30, h_cm: 20, count: 2}]
+    divisor: 5000
+    increment_kg: 0.5
+    expect: {chargeable_kg: 16.0, billed_kg: 16.0}
+
+  - name: six pieces
+    evals_case: c09-express-currency-basis
+    pieces: [{actual_kg: 12.0, l_cm: 45, w_cm: 35, h_cm: 25, count: 6}]
+    divisor: 5000
+    increment_kg: 0.5
+    expect: {chargeable_kg: 72.0, billed_kg: 72.0}
+
+  - name: chargeable weight before any break upgrade
+    evals_case: c10-air-weight-break-legit
+    pieces: [{actual_kg: 95.0, l_cm: 100, w_cm: 70, h_cm: 60}]
+    divisor: 6000
+    increment_kg: 0.5
+    expect: {chargeable_kg: 95.0, billed_kg: 95.0}
+
+  # The aggregation convention is not a detail: these two differ by 8 kg on the
+  # same shipment. It has to come from the contract, never from a default.
+  - name: mixed pieces, per_piece aggregation
+    pieces:
+      - {actual_kg: 10.0, l_cm: 30, w_cm: 20, h_cm: 20}
+      - {actual_kg: 2.0, l_cm: 50, w_cm: 40, h_cm: 30}
+    divisor: 6000
+    increment_kg: 0.5
+    aggregation: per_piece
+    expect: {chargeable_kg: 20.0, billed_kg: 20.0}
+
+  - name: mixed pieces, shipment_total aggregation
+    pieces:
+      - {actual_kg: 10.0, l_cm: 30, w_cm: 20, h_cm: 20}
+      - {actual_kg: 2.0, l_cm: 50, w_cm: 40, h_cm: 30}
+    divisor: 6000
+    increment_kg: 0.5
+    aggregation: shipment_total
+    expect: {chargeable_kg: 12.0, billed_kg: 12.0}
+
+expected_freight:
+  - name: break upgrade is cheaper — 100 kg at 3.50 beats 95 kg at 4.20
+    evals_case: c10-air-weight-break-legit
+    billed_kg: 95.0
+    breaks: [{min_kg: 45, rate_per_kg: 4.20}, {min_kg: 100, rate_per_kg: 3.50}]
+    expect: {expected_amount: 350.00, chosen_break_kg: 100, chosen_basis_kg: 100}
+
+  - name: own weight is cheaper — no upgrade
+    evals_case: c03-air-clean
+    billed_kg: 140.0
+    breaks:
+      - {min_kg: 45, rate_per_kg: 4.40}
+      - {min_kg: 100, rate_per_kg: 3.80}
+      - {min_kg: 300, rate_per_kg: 3.20}
+      - {min_kg: 500, rate_per_kg: 2.95}
+    expect: {expected_amount: 532.00, chosen_break_kg: 100, chosen_basis_kg: 140.0}
+
+  - name: own weight at the lowest break
+    evals_case: c11-air-rounding-legit
+    billed_kg: 52.5
+    breaks:
+      - {min_kg: 45, rate_per_kg: 4.00}
+      - {min_kg: 100, rate_per_kg: 3.50}
+      - {min_kg: 300, rate_per_kg: 3.10}
+    expect: {expected_amount: 210.00, chosen_break_kg: 45, chosen_basis_kg: 52.5}
+
+  - name: flat per-kg rate expressed as a single break from zero
+    evals_case: c04-express-wrong-divisor
+    billed_kg: 20.0
+    breaks: [{min_kg: 0, rate_per_kg: 2.80}]
+    expect: {expected_amount: 56.00, chosen_break_kg: 0, chosen_basis_kg: 20.0}
+
+  - name: minimum charge floors the result
+    billed_kg: 2.0
+    breaks: [{min_kg: 0, rate_per_kg: 2.80}]
+    minimum_charge: 25.00
+    expect: {expected_amount: 25.00, minimum_applied: true}
+
+expected_surcharge:
+  - name: air FSC per kg of chargeable weight
+    evals_case: c03-air-clean
+    basis: per_kg
+    rate: 0.85
+    measures: {weight_kg: 140.0}
+    expect: {expected_amount: 119.00}
+
+  - name: air FSC follows the break-upgraded billed weight
+    evals_case: c10-air-weight-break-legit
+    basis: per_kg
+    rate: 0.85
+    measures: {weight_kg: 100.0}
+    expect: {expected_amount: 85.00}
+
+  - name: air security surcharge per kg
+    evals_case: c03-air-clean
+    basis: per_kg
+    rate: 0.15
+    measures: {weight_kg: 140.0}
+    expect: {expected_amount: 21.00}
+
+  - name: express FSC as a percentage of freight
+    evals_case: c01-express-clean
+    basis: percent
+    rate: 24.5
+    measures: {base_amount: 112.00}
+    expect: {expected_amount: 27.44}
+
+  - name: express FSC at the ship-date rate, not the invoice-date rate
+    evals_case: c05-express-stale-fuel-rate
+    basis: percent
+    rate: 22.0
+    measures: {base_amount: 400.00}
+    expect: {expected_amount: 88.00}
+
+  - name: sea BAF per TEU — 2 x 40HC is 4 TEU
+    evals_case: c02-sea-fcl-clean
+    basis: per_teu
+    rate: 120.00
+    measures: {teu: 4}
+    expect: {expected_amount: 480.00}
+
+  # Kept deliberately: this is what the WRONG basis produces on the same
+  # shipment, and it is the figure the c06 fixture bills. It documents the
+  # error mode and proves the fixture is internally consistent.
+  - name: the same BAF computed as a percentage — the c06 overcharge
+    evals_case: c06-sea-baf-as-percentage
+    basis: percent
+    rate: 15.0
+    measures: {base_amount: 4800.00}
+    expect: {expected_amount: 720.00}
+
+  - name: sea BAF per container
+    basis: per_container
+    rate: 240.00
+    measures: {container_count: 2}
+    expect: {expected_amount: 480.00}
+
+  - name: LCL BAF per CBM
+    basis: per_cbm
+    rate: 0.55
+    measures: {cbm: 2.4}
+    expect: {expected_amount: 1.32}
+
+  - name: LCL freight on the W/M basis — weight governs
+    basis: per_revenue_ton
+    rate: 45.00
+    measures: {revenue_tons: 2.4}
+    expect: {expected_amount: 108.00}
+
+revenue_tons:
+  - name: weight tonnes exceed CBM, so weight governs
+    cbm: 2.0
+    weight_tonnes: 2.4
+    expect: 2.4
+  - name: CBM exceeds weight, so measurement governs
+    cbm: 3.1
+    weight_tonnes: 1.2
+    expect: 3.1
+
+surcharge_errors:
+  - name: a missing basis must raise, never default to percent
+    basis: ""
+    rate: 15.0
+    measures: {base_amount: 4800.00}
+    raises: basis_required
+  - name: an unknown basis must raise
+    basis: per_pallet
+    rate: 10.0
+    measures: {}
+    raises: unknown_basis
+  - name: per_kg without a weight must raise
+    basis: per_kg
+    rate: 0.85
+    measures: {}
+    raises: missing_measure
+
+compare_amount:
+  - name: exact match
+    billed: 480.00
+    expected: 480.00
+    expect: {verdict: match, variance: 0.0}
+  - name: overcharge, the c06 BAF
+    evals_case: c06-sea-baf-as-percentage
+    billed: 720.00
+    expected: 480.00
+    expect: {verdict: over, variance: 240.00}
+  - name: undercharge is not a discrepancy
+    billed: 80.00
+    expected: 88.00
+    expect: {verdict: under, variance: -8.00}
+  - name: one cent is inside the default tolerance
+    billed: 119.01
+    expected: 119.00
+    expect: {verdict: match, variance: 0.01}
+
+compare_weight:
+  - name: a legitimate round-up is a match, not an overcharge
+    evals_case: c11-air-rounding-legit
+    billed_kg: 52.5
+    expected_kg: 52.5
+    expect: {verdict: match}
+  - name: the retired 0.5 kg tolerance would have hidden this
+    billed_kg: 20.4
+    expected_kg: 20.0
+    expect: {verdict: over, variance_kg: 0.4}
+  - name: wrong divisor, 4 kg over
+    evals_case: c04-express-wrong-divisor
+    billed_kg: 24.0
+    expected_kg: 20.0
+    expect: {verdict: over, variance_kg: 4.0}

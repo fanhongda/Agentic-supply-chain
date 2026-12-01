@@ -15,6 +15,7 @@
 |---|---|
 | **C1** | **最终生产平台是 Microsoft Copilot Studio**，这是公司唯一许可的 agent 设施。不是"可能迁"，是"一定迁"。 |
 | **C2** | 当前开发与验证在 Claude Code（迭代快、能跑脚本、能做评测）。 |
+| **C3** | **自建 MCP server 必须部署在公司服务器内、与外部 Claude 隔绝**（2026-12-01 调研结论）。因此开发/测试侧的 Claude 触达不到生产计算路径。 |
 
 **由 C1 + C2 得出的核心设计原则：**
 
@@ -32,7 +33,7 @@
 | 资产 | Claude Code 形态 | Copilot Studio 形态 | 可移植性 | 结论 |
 |---|---|---|---|---|
 | **① 领域知识**（核对流程、各模式检查清单、Incoterm 判断） | `SKILL.md` + `references/*.md` | **Agent Skill**：ZIP 包含 `SKILL.md`（YAML frontmatter）+ 支持文件 **[A]** | ★★★★★ | **同一套规范，几乎可直接上传**。这是最大的利好 |
-| **② 确定性计算**（计费重量、附加费、比对、容差） | Python 脚本 | **MCP server tools**（Streamable HTTP）**[A]** | ★★★★★ | **做成 MCP server，两边接同一个服务**。这是最关键的设计决策 |
+| **② 确定性计算**（计费重量、附加费、比对、容差） | Python **参考实现**（不进生产） | **Agent flow**（Power Automate 云流）**[A]** | ★★☆☆☆ | 受 C3 所限无法共用一套实现。改为**双实现 + 共享测试向量**作为契约 → `docs/agent-flows.md` §6 |
 | **③ 事实数据**（合同价格表、附加费历史快照、运单） | YAML/SQLite 文件 | **Dataverse 表** 或由 MCP server 持有 **[A]** | ★★★☆☆ | 存储要换，但如果数据只经 ②的 MCP 接口访问，skill 层无感 |
 | **④ 评测用例** | `claude plugin eval` 的 `evals/` 目录 **[A]** | **Agent Evaluation 测试集** + Power Platform REST API **[A]** | ★★☆☆☆ | 文件格式不通用，但**用例语料（输入发票 + 期望结论）可移植**。按"语料与运行器分离"来组织 |
 
@@ -59,7 +60,44 @@
 
 ## 3. 关键设计决策
 
-### D1 · 确定性计算做成 MCP server，而不是 skill 里的 Python 脚本 ⭐
+### D1 · ~~确定性计算做成 MCP server~~ —— 已于 2026-12-01 作废
+
+> **作废原因（C3）：** 自建 MCP 必须在公司服务器内、与外部 Claude 隔绝。MCP 方案的全部价值
+> 在于"一套实现两个平台共用"，而隔绝要求恰好拆掉了这个前提：开发侧的 Claude 连不上生产
+> 计算路径，"测试、生产、记录落在一处"做不到。
+>
+> 下面保留原论证，因为它解释了为什么计算必须离开 prompt —— 这一点在新方案里依然成立，
+> 只是载体从 MCP server 换成了 agent flow。
+
+### D1′ · 确定性计算做成 agent flow，用共享测试向量约束 ⭐（现行）
+
+计算放进 Copilot Studio 的 **agent flow**（Power Automate 云流），全部资产以文件形式存在
+GitHub，用 `pac copilot` 双向同步。完整设计见 **`docs/agent-flows.md`**。
+
+三个由此产生的要点：
+
+1. **云流没有 `ceiling()` 也没有 `floor()`**。而 0.5 kg 进位和重量档位取最小总价正是 Phase 0
+   刚修好的规则，取整写错等于把误判引回来。解法是**全部用整数单位（克、分）运算**，靠
+   `div()` 两整数操作数时的截断整除构造精确向上取整 **[A]**。社区流传的两种取整写法都有
+   边界缺陷，不能用。
+2. **双实现不可避免，于是把它变成可检测的**：`calc/vectors.yaml` 是契约，`calc/reference.py`
+   是 Python 参考实现（CI 里 pytest 秒级跑完，不进生产），流里的表达式是人工实现，在租户内
+   用同一批向量验收。漂移不能消除，但跑一遍就知道。
+3. **参考实现逐步镜像流的整数算法**，不用浮点 —— 否则它预测不了流会算出什么，也就失去了
+   作为契约的意义。
+
+### D1″ · 同步走 `pac copilot`，不走 Dataverse Git 集成
+
+| | `pac copilot`（选它） | Dataverse Git 集成 |
+|---|---|---|
+| 状态 | GA **[A]** | **GitHub 提供方仍是预览**（2026-08-31 起），Azure DevOps 才 GA **[A]** |
+| 前置 | pac CLI + 环境权限 | 托管环境 + GitHub App + 私钥存 Azure Key Vault **[A]** |
+| 覆盖 | agent 整体：指令、知识文件、**云流**、连接引用 **[A]** | 非托管 solution 组件 **[A]** |
+
+`pac copilot push` 只上传改动部分且含云流；远端同一项也变过时会中止并要求先 `pull` **[A]**。
+DEV 用 push 同步，TEST/PROD 用 `pac copilot pack` + `pac solution import`。
+
+### D1-原 · 原 MCP 论证（保留备查）
 
 **理由**：这是唯一能让「计算逻辑」同时服务两个平台的方式。
 - Claude Code 侧：直接连本地 MCP server。
@@ -124,7 +162,9 @@ Copilot Studio 现在有三种 harness（运行时）**[A]**。本项目应选 *
 
 > ⚠️ 文档正在换代：部分页面（配额、模型选择、MCP）标注 *"applies to … the standard harness"*，而 skills 页面说 skill 定义适用于 Microsoft Copilot harness **[A]**。**落地前必须在目标租户里实测确认**哪些配额与功能对所选 harness 生效。
 
-### 4.2 MCP 接入（②的落地路径）
+### 4.2 ~~MCP 接入~~（已作废，保留备查）
+
+> 受 C3 所限不再采用，见 D1。以下事实仍然准确，若将来隔绝要求放宽可直接复用。
 
 | 项 | 事实 **[A]** |
 |---|---|
@@ -203,7 +243,9 @@ POST /copilotstudio/environments/{envId}/bots/{botId}/api/makerevaluation/testse
 2. **Bash / 任意脚本执行** —— 见 D4。
 3. **`claude plugin eval` 的 3 次重跑机制** —— Copilot Studio 侧需自己循环调 REST API 多跑几轮再取均值（官方评测指引本身也建议多跑取平均 **[C]**）。
 4. **子 agent 编排语义** —— 两边概念不等价，不要跨平台复用编排假设。
-5. **MCP 工具描述的平台内覆写** —— Copilot Studio 不支持 **[C]**，所以**工具描述必须在 MCP server 端写好**，这反而是好事：描述也成了可版本管理的代码。
+5. **生产计算逻辑无法在租户外执行**（C3 的直接代价）。`claude plugin eval` 测的是 skill 的
+   判断，`calc/` 的 pytest 测的是规则，**但两者都测不到生产流本身**。流的最终验收只能在
+   租户内用同一批向量做。把这一点写明，比假装 CI 覆盖了生产路径要好。
 
 ---
 
@@ -223,11 +265,14 @@ POST /copilotstudio/environments/{envId}/bots/{botId}/api/makerevaluation/testse
 - [x] 平台中立语料 `evals/corpus/*.yaml` + 适配器 `evals/build.py`（Copilot Studio 适配器待 Phase 4）
 - [x] 三个前置问题已写成可直接发出的文档 → `docs/copilot-studio-prerequisites.md`。**⚠️ 仍待 IT/安全答复**，其中第 1 条决定 Phase 2 怎么写
 
-**Phase 2 — 三层分离 + MCP server（2–3 周）**
-- [ ] `schemas/`：invoice / rate-card / surcharge（字段名对齐 IATA ONE Record、DCSA）
-- [ ] `mcp-server/`：Streamable HTTP + API key 认证，工具 `chargeable_weight` / `expected_surcharge` / `lookup_rate` / `compare_lines`
-- [ ] 每个工具 100% 单元测试覆盖（pytest）
-- [ ] SKILL.md 瘦身为"路由 + 追问 + 解释"，计算全部委托 MCP
+**Phase 2 — 计算层：agent flow + 共享向量（2–3 周）**
+- [x] 流设计定稿 → `docs/agent-flows.md`（7 个流、整数运算约定、逐个契约）
+- [x] 共享测试向量 → `calc/vectors.yaml`（37 条向量，与 eval 用例互相链接）
+- [x] Python 参考实现 + pytest → `calc/reference.py`、`calc/test_reference.py`（66 项，0.07 秒）
+- [ ] Dataverse 表建模（`RateCard` / `RateBreak` / `SurchargeNotice` / `AuditRun` / `AuditLine`）
+- [ ] 在 Copilot Studio DEV 实现 7 个流，**逐条向量验收** → 产出 `docs/flow-acceptance.md`
+- [ ] SKILL.md 瘦身为"路由 + 追问 + 解释"，计算全部委托给流
+- [ ] `pac copilot clone` 建立工作区，纳入仓库；**首次 clone 后比对本地与 UI**，确认 skill 与流都在
 - [ ] **返回值分页**，单次 < 5 MB（§4.3）
 
 **Phase 3 — 事实层（1 个月+）**
@@ -238,8 +283,8 @@ POST /copilotstudio/environments/{envId}/bots/{botId}/api/makerevaluation/testse
 
 **Phase 4 — Copilot Studio 落地（预留 2–4 周，含审批等待）**
 - [ ] 在目标租户建 Microsoft Copilot harness agent
-- [ ] 上传 skill ZIP（`SKILL.md` + `references/`），验证加载期校验全过
-- [ ] 接入 MCP server（向导或自定义连接器 + Agent 365 CLI 注册路径）
+- [ ] 上传 skill（`SKILL.md` + `references/`），验证加载期校验全过
+- [ ] GitHub Actions 跑 `pac`：合并到 main 即部署到 TEST
 - [ ] 费率表迁入 Dataverse
 - [ ] 用例语料导入 Agent Evaluation 测试集，接 Power Platform REST API 进 CI
 - [ ] 进 Dataverse solution，走 环境管道（dev → test → prod）
@@ -257,7 +302,7 @@ POST /copilotstudio/environments/{envId}/bots/{botId}/api/makerevaluation/testse
 | 2 | ~~确认 `SKILL.md` 为 UTF-8 无 BOM、frontmatter 合法 YAML~~ ✅ 已验证（无 BOM、无 CRLF、frontmatter 为合法 key: value 映射、description 无需加引号） | 加载期校验 | P0 |
 | 3 | ~~修 BAF / FSC 口径~~ ✅ | 结论会算错 | P0 |
 | 4 | 把容差与承运商参数抽到 `config/tolerances.yaml`、`config/carriers.yaml` | D6 | P1 |
-| 5 | 新增 `mcp-server/`，计算逻辑搬进去 | D1，两平台通用 | P2 |
+| 5 | ~~新增 `mcp-server/`~~ → 改为 `calc/`（参考实现 + 向量）与流定义 | D1′ | P2 |
 | 6 | ~~把 `<!-- RAG_HOOK -->` 改名为 `<!-- RATE_LOOKUP -->`~~ ✅ 随 P0 一并完成（重写这些段落时顺手做了）；`CONTRACT_CLAUSE_RAG` 待实际有合同条款检索需求时再加 | 费率查询不是 RAG；也对应 Dataverse vs 知识源两种落地 | P2 |
 | 7 | `evals/corpus/` 平台中立语料 + 各平台 runner 适配 | ④的可移植性只能这样拿到 | P1 |
 | 8 | ~~README 增加"目标平台：Copilot Studio"说明~~ ✅ | 让后来人不写进不可移植的依赖 | P0 |
@@ -268,7 +313,10 @@ POST /copilotstudio/environments/{envId}/bots/{botId}/api/makerevaluation/testse
 
 | 风险 | 影响 | 应对 |
 |---|---|---|
-| **MCP server 无法从公司网络暴露给 Copilot Studio** | ②的方案失效，计算要改用 Power Automate 的 agent flow 重写一遍 | **Phase 1 就确认**，不要等 Phase 4。备选：计算逻辑封装成 Power Platform 自定义连接器后端，或 agent flow |
+| ~~MCP server 无法从公司网络暴露~~ | **已发生**（C3）。方案已切换为 agent flow，见 D1′ | 已处理 |
+| **云流取整写错** | 0.5 kg 进位与重量档位误判重新出现，正是 Phase 0 刚修掉的那类错误 | 全整数运算 + `calc/vectors.yaml` 边界向量（含"恰为整数倍不得多进一档"）；流在租户内必须逐条过这批向量 |
+| **两套实现漂移** | 参考实现过了、生产流算错，或反之 | 向量是唯一事实源，改规则必须先改向量；每次改流都重跑一遍验收。漂移不能消除，只能可检测 |
+| **`pac copilot` 对较新组件往返不完整**（官方未保证 skills 等）**[C]** | 同步丢东西且不易察觉 | 首次 clone 后人工比对本地文件与 UI；把这一步写进 Phase 2 清单 |
 | Claude 模型 cross-geo 不过合规 | 需换 GPT 系模型，指令行为会漂移 | 评测语料已就位的话，换模型只是重跑一遍；这是 Phase 1 做评测的另一个理由 |
 | Copilot Studio 文档正在换代（harness/workflows 概念重命名） | 按文档设计的细节可能过时 | 所有配额与功能**在目标租户实测确认**；本文档每条事实都标了来源与核对日期 |
 | Copilot Credits 成本不可控 | 预算问题 | 官方支持 pay-as-you-go credit 上限 **[C]**；评测本身也消耗 credits **[A]**，CI 频率要控制 |

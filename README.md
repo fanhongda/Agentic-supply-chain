@@ -7,13 +7,19 @@ A collection of agentic tools and Claude skills for supply chain operations — 
 - [`design.md`](./design.md) — architecture, and how each asset maps onto the target platform
 - [`research/2026-11-landscape.md`](./research/2026-11-landscape.md) — open-source landscape, data sources, testing approaches
 - [`evals/README.md`](./evals/README.md) — the eval suite: platform-neutral corpus, graders, how to run it
-- [`docs/copilot-studio-prerequisites.md`](./docs/copilot-studio-prerequisites.md) — what IT and security need to confirm before Phase 2
+- [`docs/agent-flows.md`](./docs/agent-flows.md) — the calculation layer: seven agent flows, integer arithmetic, `pac copilot` sync
+- [`calc/`](./calc/) — shared test vectors and the Python reference implementation that pins the pricing rules
+- [`docs/copilot-studio-prerequisites.md`](./docs/copilot-studio-prerequisites.md) — what IT and security need to confirm
 
 **Target platform:** this work ships on Microsoft Copilot Studio (the sanctioned agent platform here);
-Claude Code is the development and evaluation environment. Keep contributions portable — see `design.md` §4–5
-for what carries over and what does not. In short: domain knowledge stays in `SKILL.md` + `references/`,
-deterministic calculation belongs in the MCP server, and nothing in the production path may rely on
-shell access or the local filesystem.
+Claude Code is the development environment. A self-hosted MCP server has to sit inside the company
+network, isolated from external Claude, so the calculation layer is built as **agent flows** instead,
+with GitHub as the source of truth and `pac copilot` as the sync. See `design.md` D1′ and
+`docs/agent-flows.md`.
+
+Two rules for contributions: domain knowledge stays in `SKILL.md` + `references/`, and any pricing
+rule change starts in `calc/vectors.yaml` — the vectors are the contract between the Python reference
+implementation and the flow expressions, and they are the only thing that makes drift detectable.
 
 ---
 
