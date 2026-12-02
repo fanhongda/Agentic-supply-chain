@@ -8,6 +8,8 @@ A collection of agentic tools and Claude skills for supply chain operations — 
 - [`research/2026-11-landscape.md`](./research/2026-11-landscape.md) — open-source landscape, data sources, testing approaches
 - [`evals/README.md`](./evals/README.md) — the eval suite: platform-neutral corpus, graders, how to run it
 - [`docs/rate-resolution.md`](./docs/rate-resolution.md) — how an invoice finds its contract and rate: extraction, human review, the rate store, and the escalation process
+- [`dataverse/tables.yaml`](./dataverse/tables.yaml) — the rate store as a buildable spec: 11 tables, columns, constraints, views
+- [`docs/escalation-templates.md`](./docs/escalation-templates.md) — the escalation emails, one thread per gap
 - [`docs/agent-flows.md`](./docs/agent-flows.md) — the calculation layer: seven agent flows and integer arithmetic
 - [`docs/pac-copilot-setup.md`](./docs/pac-copilot-setup.md) — installing `pac`, the daily pull/push loop, deploying to TEST and PROD
 - [`calc/`](./calc/) — shared test vectors and the Python reference implementation that pins the pricing rules
@@ -26,6 +28,13 @@ implementation and the flow expressions, and they are the only thing that makes 
 ---
 
 ## Skills
+
+### [`rate-librarian`](./skills/rate-librarian/)
+
+Extracts rates from contracts, annexes, amendments and quotes into structured draft rows
+with provenance, for a human reviewer to approve. It never approves its own extraction and
+never touches the audit path — the two skills are kept apart on purpose, so that a misread
+figure cannot become a payment decision on its own.
 
 ### [`logistics-billing-reconciliation`](./skills/logistics-billing-reconciliation/)
 

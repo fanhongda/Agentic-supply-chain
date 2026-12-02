@@ -300,12 +300,15 @@ POST /copilotstudio/environments/{envId}/bots/{botId}/api/makerevaluation/testse
 
 **Phase 2.5 — 费率中间库与定位（2026-12-02 新增，与 Phase 2 并行）**
 - [x] 定位与升级流程设计 → `docs/rate-resolution.md`
-- [x] 定位规则参考实现 + 向量 → `calc/resolution.py`、`calc/resolution_vectors.yaml`（96 项 pytest）
+- [x] 定位规则参考实现 + 向量 → `calc/resolution.py`、`calc/resolution_vectors.yaml`
+- [x] 航线规范化 + 向量 → `calc/lanes.py`、`calc/lane_vectors.yaml`（合计 **118 项 pytest，0.11 秒**）
 - [x] `pac copilot` 安装与同步手册 → `docs/pac-copilot-setup.md`
-- [ ] Dataverse 建表（含 `CarrierAlias` / `Entity` / `RateGap`，见 `rate-resolution.md` §10）
-- [ ] Rate Librarian agent（connected agent）+ 审核界面
+- [x] Dataverse 建表**规格**（11 张表、列、约束、视图）→ `dataverse/tables.yaml`；在租户里建表仍待 1c 权限
+- [x] Rate Librarian **skill** → `skills/rate-librarian/`（SKILL.md + 4 个 reference，590 行）
+- [ ] 把它配成 connected agent + 审核界面（需租户）
 - [ ] `ResolveCarrier` / `ResolveRate` / `RaiseGap` 三个流
-- [ ] 升级邮件流（Office 365 Outlook 连接器，共享邮箱发出）
+- [x] 升级邮件**文案**（4 类模板 + 按 reason 的 detail 文案）→ `docs/escalation-templates.md`
+- [ ] 邮件流实现（需租户）
 - [ ] 首轮合同录入：按发票量排序，先覆盖前 80%
 
 **Phase 3 — 事实层（1 个月+）**

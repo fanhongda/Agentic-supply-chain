@@ -1,0 +1,305 @@
+# Dataverse table specification.
+#
+# The authoritative definition of the rate store. Someone with maker rights in the
+# DEV environment should be able to create these tables from this file without
+# re-reading the design docs. Design rationale lives in docs/rate-resolution.md
+# section 10; this file is the mechanical spec.
+#
+# Conventions:
+#   publisher_prefix  — replace <pp> with your publisher customization prefix
+#   logical names     — <pp>_<table>_<column>, lowercase
+#   dates             — Date Only (not DateTime) unless the column name ends _on/_at
+#   money             — Currency column plus an explicit currency code column, because
+#                       Dataverse's currency field alone does not survive cross-entity
+#                       comparison cleanly
+#   required          — enforced as Business Required, AND in the flow that writes it
+
+meta:
+  publisher_prefix: "<pp>"
+  solution: AgenticSupplyChain
+  domain_values: [logistics, warehouse]   # warehouse rows exist but are not used yet
+
+tables:
+
+  Carrier:
+    purpose: The contracted carrier, as distinct from whatever name appears on invoices.
+    columns:
+      - {name: carrier_id, type: text, len: 64, required: true, primary_name: true}
+      - {name: legal_name, type: text, len: 200, required: true}
+      - {name: group_name, type: text, len: 200}
+      - {name: notes, type: memo}
+    alternate_keys:
+      - {name: ak_carrier_id, columns: [carrier_id]}
+
+  CarrierAlias:
+    purpose: >
+      Maps a name as printed on an invoice to a carrier_id. Grows by human
+      confirmation when resolution raises no_carrier_alias. Deliberately exact
+      matching on a normalized string -- never fuzzy.
+    columns:
+      - {name: as_billed_name, type: text, len: 200, required: true, primary_name: true}
+      - {name: normalized_name, type: text, len: 200, required: true,
+         note: "casefolded, whitespace squeezed; see calc/resolution.py normalize()"}
+      - {name: carrier_id, type: lookup, target: Carrier, required: true}
+      - {name: confirmed_by, type: text, len: 128, required: true}
+      - {name: confirmed_on, type: date, required: true}
+      - {name: evidence, type: memo, note: "where this spelling was seen"}
+    alternate_keys:
+      - {name: ak_alias_normalized, columns: [normalized_name]}
+
+  Entity:
+    purpose: Our own legal entities, the buyer side of each contract.
+    columns:
+      - {name: entity_id, type: text, len: 64, required: true, primary_name: true}
+      - {name: legal_name, type: text, len: 200, required: true}
+      - {name: country, type: text, len: 2}
+    alternate_keys:
+      - {name: ak_entity_id, columns: [entity_id]}
+
+  EntityAlias:
+    purpose: Bill-to spellings on invoices mapped to one of our entities.
+    columns:
+      - {name: as_billed_name, type: text, len: 200, required: true, primary_name: true}
+      - {name: normalized_name, type: text, len: 200, required: true}
+      - {name: entity_id, type: lookup, target: Entity, required: true}
+      - {name: confirmed_by, type: text, len: 128, required: true}
+      - {name: confirmed_on, type: date, required: true}
+    alternate_keys:
+      - {name: ak_entity_alias_normalized, columns: [normalized_name]}
+
+  Contract:
+    purpose: An agreement between one carrier and one of our entities.
+    columns:
+      - {name: contract_id, type: text, len: 64, required: true, primary_name: true}
+      - {name: carrier_id, type: lookup, target: Carrier, required: true}
+      - {name: entity_id, type: lookup, target: Entity, required: true}
+      - {name: domain, type: choice, options: [logistics, warehouse], required: true}
+      - {name: msa_ref, type: text, len: 128}
+      - {name: effective_from, type: date, required: true}
+      - {name: effective_to, type: date, required: true}
+      - {name: fx_basis, type: text, len: 200,
+         note: "which rate and which date when invoice currency differs from contract"}
+      - {name: billable_surcharges, type: memo,
+         note: "surcharges the parties agreed are billable; anything else is unquoted"}
+    alternate_keys:
+      - {name: ak_contract_id, columns: [contract_id]}
+
+  RateCard:
+    purpose: One rate row. One service, one lane, one currency. Never "covers several".
+    columns:
+      - {name: rate_card_id, type: autonumber, required: true, primary_name: true}
+      - {name: contract_id, type: lookup, target: Contract, required: true}
+      - {name: carrier_id, type: lookup, target: Carrier, required: true,
+         note: "denormalized from Contract so resolution filters without a join"}
+      - {name: entity_id, type: lookup, target: Entity, required: true}
+      - {name: domain, type: choice, options: [logistics, warehouse], required: true}
+      - {name: service, type: text, len: 64, required: true}
+      - {name: lane_type, type: choice, options: [zone, port_pair, airport_pair, global],
+         required: true}
+      - {name: lane_key, type: text, len: 64,
+         note: "null only while flagged lane_unmapped; see calc/lanes.py"}
+      - {name: currency_code, type: text, len: 3, required: true}
+      - {name: precedence, type: integer, required: true,
+         note: "10 spot quote | 20 contract | 30 tariff"}
+      - {name: quote_ref, type: text, len: 64,
+         note: "required when precedence = 10; an unreferenced quote is near-unusable"}
+      - {name: status, type: choice, required: true,
+         options: [draft, in_review, approved, rejected, superseded, expired]}
+      - {name: effective_from, type: date, required: true}
+      - {name: effective_to, type: date, required: true}
+      - {name: divisor, type: integer, note: "null + flag if the contract is silent"}
+      - {name: increment_kg, type: decimal, precision: 3}
+      - {name: aggregation, type: choice, options: [per_piece, shipment_total]}
+      - {name: minimum_charge, type: decimal, precision: 2}
+      # provenance
+      - {name: source_document, type: text, len: 260, required: true}
+      - {name: source_document_hash, type: text, len: 64, required: true}
+      - {name: source_page, type: integer}
+      - {name: source_text, type: memo, required: true,
+         note: "verbatim. quoted back to carriers in disputes"}
+      - {name: extracted_by, type: text, len: 128}
+      - {name: extracted_at, type: datetime}
+      - {name: extraction_confidence, type: choice, options: [high, medium, low]}
+      - {name: flags, type: memo, note: "JSON array; see draft-row-format.md"}
+      # review
+      - {name: submitted_by, type: text, len: 128}
+      - {name: reviewed_by, type: text, len: 128}
+      - {name: reviewed_on, type: date}
+      - {name: review_note, type: memo}
+    constraints:
+      - id: maker_checker
+        rule: "reviewed_by must differ from submitted_by before status may become approved"
+        enforce: "flow + a Dataverse business rule; do not rely on the UI alone"
+      - id: no_overlap
+        rule: >
+          No two rows with status=approved may share
+          (carrier_id, entity_id, domain, service, lane_key, currency_code) with
+          overlapping [effective_from, effective_to].
+        enforce: "checked by the review flow before approving; overlaps make invoices unresolvable"
+      - id: quote_ref_required
+        rule: "precedence = 10 requires a non-empty quote_ref"
+      - id: dates_ordered
+        rule: "effective_from <= effective_to"
+
+  RateBreak:
+    purpose: Weight ladder or weight-table price points for one RateCard.
+    columns:
+      - {name: rate_break_id, type: autonumber, required: true, primary_name: true}
+      - {name: rate_card_id, type: lookup, target: RateCard, required: true}
+      - {name: min_kg, type: decimal, precision: 3, required: true}
+      - {name: rate_per_kg, type: decimal, precision: 4}
+      - {name: flat_amount, type: decimal, precision: 2}
+    constraints:
+      - id: one_of_rate_or_flat
+        rule: "exactly one of rate_per_kg and flat_amount is set, never both"
+      - id: increasing
+        rule: "min_kg strictly increasing within a rate_card_id, no gaps, no duplicates"
+
+  SurchargeNotice:
+    purpose: A carrier surcharge rate AND the basis it is charged on.
+    columns:
+      - {name: surcharge_id, type: autonumber, required: true, primary_name: true}
+      - {name: carrier_id, type: lookup, target: Carrier, required: true}
+      - {name: domain, type: choice, options: [logistics, warehouse], required: true}
+      - {name: charge_type, type: text, len: 64, required: true,
+         note: "fuel | BAF | CAF | GRI | PSS | security | congestion | ..."}
+      - {name: basis, type: choice, required: true,
+         options: [per_kg, percent, per_teu, per_container, per_cbm, per_revenue_ton]}
+      - {name: value, type: decimal, precision: 4, required: true}
+      - {name: currency_code, type: text, len: 3}
+      - {name: applies_to, type: memo,
+         note: "for basis=percent: JSON array of what the percentage applies to"}
+      - {name: lane_type, type: choice, options: [zone, port_pair, airport_pair, global]}
+      - {name: lane_key, type: text, len: 64}
+      - {name: trade, type: text, len: 200, note: "as written, when lane_key is null"}
+      - {name: status, type: choice, required: true,
+         options: [draft, in_review, approved, rejected, superseded, expired]}
+      - {name: effective_from, type: date, required: true}
+      - {name: effective_to, type: date, required: true}
+      - {name: source_document, type: text, len: 260}
+      - {name: source_document_hash, type: text, len: 64}
+      - {name: source_page, type: integer}
+      - {name: source_text, type: memo, required: true}
+      - {name: source_url, type: url}
+      - {name: captured_at, type: datetime}
+      - {name: submitted_by, type: text, len: 128}
+      - {name: reviewed_by, type: text, len: 128}
+      - {name: reviewed_on, type: date}
+    constraints:
+      - id: basis_not_null
+        rule: "basis is Business Required at the table level, not only in the flow"
+        why: >
+          Defaulting a basis to percent is the single most expensive error in this
+          domain. Enforcing it in the data means the flows never have to guess.
+      - id: notice_chain
+        rule: >
+          A new notice for the same (carrier, charge_type, lane_key or trade) sets the
+          previous row's effective_to to the day before its own effective_from.
+        why: "keeps 'what was the rate on the shipment date' answerable"
+
+  RateGap:
+    purpose: >
+      One escalation per GAP, not per invoice. Forty invoices hitting the same
+      expired annex is one row with hit_count 40, not forty emails.
+    columns:
+      - {name: gap_key, type: text, len: 64, required: true, primary_name: true}
+      - {name: reason, type: choice, required: true,
+         options: [no_carrier_alias, no_contract, no_lane, no_service, no_currency,
+                   no_rate_for_date, ambiguous, draft_only, rate_conflict,
+                   no_surcharge_basis]}
+      - {name: domain, type: choice, options: [logistics, warehouse], required: true}
+      - {name: carrier_ref, type: text, len: 200, note: "id when known, as-billed name otherwise"}
+      - {name: entity_ref, type: text, len: 200}
+      - {name: service, type: text, len: 64}
+      - {name: lane_key, type: text, len: 64}
+      - {name: charge_type, type: text, len: 64}
+      - {name: date_bucket, type: text, len: 7, note: "YYYY-MM of the shipment date"}
+      - {name: first_seen, type: datetime, required: true}
+      - {name: last_seen, type: datetime, required: true}
+      - {name: hit_count, type: integer, required: true}
+      - {name: blocked_amount, type: decimal, precision: 2,
+         note: "sum of blocked invoice lines; the sort order for the digest"}
+      - {name: blocked_currency, type: text, len: 3}
+      - {name: candidates, type: memo, note: "JSON; for ambiguous, so a human can decide"}
+      - {name: owner, type: text, len: 128, required: true}
+      - {name: status, type: choice, required: true,
+         options: [open, in_progress, resolved, wont_fix]}
+      - {name: sla_due, type: date}
+      - {name: first_notified_at, type: datetime, note: "set once; later hits do not re-notify"}
+      - {name: overdue_notified_at, type: datetime}
+      - {name: resolved_on, type: date}
+      - {name: resolution_note, type: memo}
+    alternate_keys:
+      - {name: ak_gap_key, columns: [gap_key]}
+    constraints:
+      - id: upsert_on_gap_key
+        rule: "RaiseGap upserts on gap_key; it never inserts a second row for one key"
+      - id: notify_once
+        rule: >
+          An email is sent only when first_notified_at is empty, or when the SLA has
+          passed and overdue_notified_at is empty. Repeat hits only update last_seen,
+          hit_count and blocked_amount.
+
+  AuditRun:
+    purpose: One reconciliation of one invoice. The record that stays in the tenant.
+    columns:
+      - {name: audit_run_id, type: autonumber, required: true, primary_name: true}
+      - {name: invoice_no, type: text, len: 64, required: true}
+      - {name: carrier_ref, type: text, len: 200}
+      - {name: entity_ref, type: text, len: 200}
+      - {name: mode, type: choice, options: [express, sea_lcl, sea_fcl, air]}
+      - {name: shipment_ref, type: text, len: 64, note: "AWB, B/L or booking"}
+      - {name: shipment_date, type: date}
+      - {name: invoice_date, type: date}
+      - {name: currency_code, type: text, len: 3}
+      - {name: verdict, type: choice, required: true,
+         options: [passed, discrepancy, parked]}
+      - {name: total_billed, type: decimal, precision: 2}
+      - {name: total_expected, type: decimal, precision: 2}
+      - {name: total_variance, type: decimal, precision: 2}
+      - {name: created_on, type: datetime, required: true}
+      - {name: report, type: memo, note: "the rendered reconciliation report"}
+    constraints:
+      - id: duplicate_detection
+        rule: >
+          Before writing, check for an existing run with the same
+          (carrier_ref, shipment_ref, total_billed) -- that is the duplicate-billing
+          signal, and it is only possible because these records persist.
+
+  AuditLine:
+    purpose: One charge line of one audit run, with the rate it was judged against.
+    columns:
+      - {name: audit_line_id, type: autonumber, required: true, primary_name: true}
+      - {name: audit_run_id, type: lookup, target: AuditRun, required: true}
+      - {name: line_no, type: integer, required: true}
+      - {name: charge, type: text, len: 128, required: true}
+      - {name: basis_used, type: text, len: 64, required: true,
+         note: "a figure without its basis cannot be disputed with a carrier"}
+      - {name: rate_used, type: text, len: 128}
+      - {name: rate_card_id, type: lookup, target: RateCard,
+         note: "traces a verdict to a rate row, then to a contract page"}
+      - {name: surcharge_id, type: lookup, target: SurchargeNotice}
+      - {name: rate_effective_from, type: date}
+      - {name: billed, type: decimal, precision: 2}
+      - {name: expected, type: decimal, precision: 2}
+      - {name: variance, type: decimal, precision: 2}
+      - {name: verdict, type: choice, required: true, options: [match, over, under, unknown]}
+      - {name: resolution_outcome, type: choice,
+         options: [resolved, ambiguous, draft_only, no_match]}
+      - {name: gap_key, type: text, len: 64, note: "set when this line is blocked"}
+
+views:
+  - table: RateGap
+    name: "Open gaps by blocked amount"
+    filter: "status = open"
+    order: "blocked_amount desc"
+    note: "the daily digest reads this view"
+  - table: RateCard
+    name: "Awaiting review"
+    filter: "status in (draft, in_review)"
+    order: "extraction_confidence asc, created_on asc"
+    note: "low confidence first, so attention goes where it matters"
+  - table: AuditRun
+    name: "Parked invoices"
+    filter: "verdict = parked"
+    order: "created_on asc"

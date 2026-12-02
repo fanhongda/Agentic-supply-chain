@@ -16,7 +16,7 @@ import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parent
 CORPUS = ROOT / "corpus"
-SKILL_NAME = "logistics-billing-reconciliation"
+DEFAULT_SKILL = "logistics-billing-reconciliation"
 
 # Read-only tools the skill needs: Read/Glob for its own reference files, Skill to fire.
 FRONTMATTER = {
@@ -99,12 +99,13 @@ def render_graders(case: dict) -> dict:
         )
 
     # Did the skill fire at all? For the non-trigger case, assert it did not.
+    skill_name = case.get("skill", DEFAULT_SKILL)
     if case.get("class") == "non-trigger":
         out["skill-not-fired.md"] = (
             "---\n"
             "type: tool_used\n"
             "tool: Skill\n"
-            f"input_match: '\"skill\"\\s*:\\s*\"(?:[\\w-]+:)?{SKILL_NAME}\"'\n"
+            f"input_match: '\"skill\"\\s*:\\s*\"(?:[\\w-]+:)?{skill_name}\"'\n"
             "min: 0\n"
             "max: 0\n"
             "---\n"
@@ -114,7 +115,7 @@ def render_graders(case: dict) -> dict:
             "---\n"
             "type: tool_used\n"
             "tool: Skill\n"
-            f"input_match: '\"skill\"\\s*:\\s*\"(?:[\\w-]+:)?{SKILL_NAME}\"'\n"
+            f"input_match: '\"skill\"\\s*:\\s*\"(?:[\\w-]+:)?{skill_name}\"'\n"
             "---\n"
         )
 
