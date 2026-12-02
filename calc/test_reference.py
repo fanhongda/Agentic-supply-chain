@@ -1,0 +1,109 @@
+"""Drive the shared vectors against the reference implementation.
+
+Every vector in calc/vectors.yaml is a row of the contract the agent flows must
+also satisfy. Run: python3 -m pytest calc/ -q
+"""
+from __future__ import annotations
+
+import pathlib
+
+import pytest
+import yaml
+
+import reference as r
+
+VECTORS = yaml.safe_load((pathlib.Path(__file__).parent / "vectors.yaml").read_text())
+
+
+def ids(group: str):
+    return [v["name"] for v in VECTORS[group]]
+
+
+def check(actual: dict, expect: dict, name: str):
+    for key, want in expect.items():
+        assert key in actual, f"{name}: result has no '{key}'"
+        got = actual[key]
+        if isinstance(want, float) or isinstance(got, float):
+            assert got == pytest.approx(want, abs=1e-9), f"{name}: {key} {got} != {want}"
+        else:
+            assert got == want, f"{name}: {key} {got!r} != {want!r}"
+
+
+@pytest.mark.parametrize("v", VECTORS["billed_weight"], ids=ids("billed_weight"))
+def test_billed_weight(v):
+    pieces = [r.Piece(**p) for p in v["pieces"]]
+    out = r.billed_weight(
+        pieces, v["divisor"], v["increment_kg"], v.get("aggregation", "per_piece")
+    )
+    check(out, v["expect"], v["name"])
+
+
+@pytest.mark.parametrize("v", VECTORS["expected_freight"], ids=ids("expected_freight"))
+def test_expected_freight(v):
+    out = r.expected_freight(
+        v["billed_kg"],
+        [r.Break(**b) for b in v["breaks"]],
+        v.get("minimum_charge", 0.0),
+    )
+    check(out, v["expect"], v["name"])
+
+
+@pytest.mark.parametrize("v", VECTORS["expected_surcharge"], ids=ids("expected_surcharge"))
+def test_expected_surcharge(v):
+    out = r.expected_surcharge(v["basis"], v["rate"], **v["measures"])
+    check(out, v["expect"], v["name"])
+
+
+@pytest.mark.parametrize("v", VECTORS["revenue_tons"], ids=ids("revenue_tons"))
+def test_revenue_tons(v):
+    assert r.revenue_tons(v["cbm"], v["weight_tonnes"]) == pytest.approx(v["expect"])
+
+
+@pytest.mark.parametrize("v", VECTORS["surcharge_errors"], ids=ids("surcharge_errors"))
+def test_surcharge_errors(v):
+    with pytest.raises(ValueError) as exc:
+        r.expected_surcharge(v["basis"], v["rate"], **v["measures"])
+    assert v["raises"] in str(exc.value)
+
+
+@pytest.mark.parametrize("v", VECTORS["compare_amount"], ids=ids("compare_amount"))
+def test_compare_amount(v):
+    check(r.compare_amount(v["billed"], v["expected"]), v["expect"], v["name"])
+
+
+@pytest.mark.parametrize("v", VECTORS["compare_weight"], ids=ids("compare_weight"))
+def test_compare_weight(v):
+    check(r.compare_weight(v["billed_kg"], v["expected_kg"]), v["expect"], v["name"])
+
+
+# --- properties the flow expressions must also hold ---------------------------
+
+@pytest.mark.parametrize("inc_g", [500, 1000, 100])
+@pytest.mark.parametrize("value_g", [0, 1, 99, 100, 499, 500, 501, 52250, 140000])
+def test_ceil_to_is_idempotent_and_never_overshoots(value_g, inc_g):
+    """ceil_to must not add an increment to a value already on the boundary.
+
+    This is the exact failure mode of the community "subtract 0.1 then add 1"
+    workaround, and it is what would silently inflate every clean invoice.
+    """
+    out = r.ceil_to(value_g, inc_g)
+    assert out >= value_g
+    assert out - value_g < inc_g
+    assert out % inc_g == 0
+    assert r.ceil_to(out, inc_g) == out
+
+
+def test_break_upgrade_never_costs_more_than_own_weight():
+    """expected_freight is a minimum, so adding breaks can only lower it."""
+    base = r.expected_freight(95.0, [r.Break(45, 4.20)])["expected_amount"]
+    with_upgrade = r.expected_freight(
+        95.0, [r.Break(45, 4.20), r.Break(100, 3.50)]
+    )["expected_amount"]
+    assert with_upgrade <= base
+
+
+def test_percent_basis_and_per_teu_disagree_on_the_same_shipment():
+    """The sea-BAF error in one assertion: the bases are not interchangeable."""
+    per_teu = r.expected_surcharge("per_teu", 120.00, teu=4)["expected_amount"]
+    as_pct = r.expected_surcharge("percent", 15.0, base_amount=4800.00)["expected_amount"]
+    assert per_teu == 480.00 and as_pct == 720.00

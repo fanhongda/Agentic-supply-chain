@@ -1,0 +1,24 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  rules:
+    # Guards the pricing rules for free. The production calculation runs as
+    # agent flows inside the Copilot Studio tenant and cannot be executed here,
+    # so this job checks the reference implementation against the shared
+    # vectors that both implementations must satisfy.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install pytest pyyaml
+      - name: Pricing rules (shared vectors vs reference implementation)
+        run: python3 -m pytest calc/ -q
+      - name: Eval cases are current with the corpus
+        run: python3 evals/build.py --check

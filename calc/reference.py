@@ -1,0 +1,279 @@
+"""Reference implementation of the billing calculations.
+
+This is NOT the production path. Production runs as agent flows inside the
+Copilot Studio tenant, where we cannot execute tests. This module exists to:
+
+  1. express the pricing rules in an executable, regression-testable form,
+  2. predict exactly what the flow expressions should return, so a mismatch
+     during in-tenant acceptance is attributable,
+  3. guard the rules in CI for free.
+
+It therefore mirrors the flows' INTEGER arithmetic step for step rather than
+computing in floats. Power Automate cloud flows have no ceiling() or floor(),
+and `div()` on two integers truncates, so every ceiling is built from integer
+division. Any divergence between this file and docs/agent-flows.md is a bug in
+one of them.
+
+Internal units: grams, cents, cm, cm3, milli-CBM, basis points.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+# --- primitives, exactly as the flows build them -------------------------------
+
+def ceil_div(a: int, b: int) -> int:
+    """Ceiling of a/b for positive integers. Flow: div(add(a, sub(b,1)), b)."""
+    if b <= 0:
+        raise ValueError("divisor must be positive")
+    if a < 0:
+        raise ValueError("this ceiling is only defined for non-negative values")
+    return (a + b - 1) // b
+
+
+def ceil_to(a: int, inc: int) -> int:
+    """Round a up to a multiple of inc. Flow: mul(ceil_div(a, inc), inc)."""
+    return ceil_div(a, inc) * inc
+
+
+def to_milli(value: float) -> int:
+    """kg -> g, or any 3-decimal quantity -> integer thousandths.
+
+    Flow: int(formatNumber(mul(value, 1000), 'F0', 'en-US')).
+    Inputs must carry at most 2 decimals; see docs/agent-flows.md section 2.
+    """
+    return int(round(value * 1000))
+
+
+def to_cents(value: float) -> int:
+    """Currency -> integer minor units. Flow: int(formatNumber(mul(v,100),'F0'))."""
+    return int(round(value * 100))
+
+
+def to_bp(percent: float) -> int:
+    """A percentage -> basis points. 24.5% -> 2450."""
+    return int(round(percent * 100))
+
+
+# --- CalcBilledWeight ----------------------------------------------------------
+
+@dataclass(frozen=True)
+class Piece:
+    actual_kg: float
+    l_cm: int
+    w_cm: int
+    h_cm: int
+    count: int = 1
+
+    @property
+    def volume_cm3(self) -> int:
+        return self.l_cm * self.w_cm * self.h_cm
+
+
+def volumetric_g(volume_cm3: int, divisor: int) -> int:
+    """Volumetric weight in grams. Flow: ceil_div(mul(vol, 1000), divisor)."""
+    return ceil_div(volume_cm3 * 1000, divisor)
+
+
+def billed_weight(
+    pieces: list[Piece],
+    divisor: int,
+    increment_kg: float,
+    aggregation: str = "per_piece",
+) -> dict:
+    """Chargeable and billed weight.
+
+    `chargeable_kg` is a property of the shipment. `billed_kg` is what the
+    carrier charges on, after rounding up to the billing increment. They are
+    different quantities and a weight-break upgrade (CalcExpectedFreight) can
+    push the charged basis above both -- see references/weight-rules.md.
+    """
+    if aggregation not in ("per_piece", "shipment_total"):
+        raise ValueError(f"unknown aggregation: {aggregation}")
+    inc_g = to_milli(increment_kg)
+    if inc_g <= 0:
+        raise ValueError("increment must be positive")
+
+    per_piece = []
+    for p in pieces:
+        a_g = to_milli(p.actual_kg)
+        v_g = volumetric_g(p.volume_cm3, divisor)
+        per_piece.append({
+            "count": p.count,
+            "actual_g": a_g,
+            "volumetric_g": v_g,
+            "chargeable_g": max(a_g, v_g),
+        })
+
+    if aggregation == "per_piece":
+        chargeable_g = sum(r["chargeable_g"] * r["count"] for r in per_piece)
+    else:
+        total_actual_g = sum(to_milli(p.actual_kg) * p.count for p in pieces)
+        total_volume_cm3 = sum(p.volume_cm3 * p.count for p in pieces)
+        chargeable_g = max(total_actual_g, volumetric_g(total_volume_cm3, divisor))
+
+    return {
+        "chargeable_kg": chargeable_g / 1000,
+        "billed_kg": ceil_to(chargeable_g, inc_g) / 1000,
+        "trace": {
+            "divisor": divisor,
+            "increment_kg": increment_kg,
+            "aggregation": aggregation,
+            "chargeable_g": chargeable_g,
+            "per_piece": per_piece,
+        },
+    }
+
+
+# --- CalcExpectedFreight -------------------------------------------------------
+
+@dataclass(frozen=True)
+class Break:
+    min_kg: float
+    rate_per_kg: float
+
+
+def expected_freight(
+    billed_kg: float,
+    breaks: list[Break],
+    minimum_charge: float = 0.0,
+) -> dict:
+    """Cheapest legitimate freight charge.
+
+    Both candidate families are required. Charging at the shipment's own weight
+    is the ordinary case; rounding up to a higher break is legitimate when the
+    total is lower, and flagging it is the false positive that c10 caught.
+    """
+    if not breaks:
+        raise ValueError("at least one break is required")
+    billed_g = to_milli(billed_kg)
+    ladder = sorted(breaks, key=lambda b: b.min_kg)
+
+    candidates = []
+
+    own = [b for b in ladder if to_milli(b.min_kg) <= billed_g]
+    if own:
+        b = own[-1]
+        candidates.append({
+            "basis_kg": billed_kg,
+            "break_kg": b.min_kg,
+            "rate_per_kg": b.rate_per_kg,
+            "amount_cents": ceil_div(billed_g * to_cents(b.rate_per_kg), 1000),
+            "kind": "own_weight",
+        })
+
+    for b in ladder:
+        b_g = to_milli(b.min_kg)
+        if b_g > billed_g:
+            candidates.append({
+                "basis_kg": b.min_kg,
+                "break_kg": b.min_kg,
+                "rate_per_kg": b.rate_per_kg,
+                "amount_cents": ceil_div(b_g * to_cents(b.rate_per_kg), 1000),
+                "kind": "break_upgrade",
+            })
+
+    if not candidates:
+        raise ValueError("no applicable break for this weight")
+
+    best = min(candidates, key=lambda c: c["amount_cents"])
+    amount_cents = max(best["amount_cents"], to_cents(minimum_charge))
+    return {
+        "expected_amount": amount_cents / 100,
+        "chosen_break_kg": best["break_kg"],
+        "chosen_basis_kg": best["basis_kg"],
+        "minimum_applied": amount_cents != best["amount_cents"],
+        "trace": {"candidates": candidates},
+    }
+
+
+# --- CalcExpectedSurcharge -----------------------------------------------------
+
+BASES = (
+    "per_kg", "percent", "per_teu", "per_container", "per_cbm", "per_revenue_ton",
+)
+
+
+def expected_surcharge(basis: str, rate: float, **measures) -> dict:
+    """Expected surcharge on the stated basis.
+
+    There is deliberately no default basis. Defaulting to `percent` is exactly
+    the sea-BAF error this whole design exists to prevent, so a missing or
+    unknown basis raises and the skill turns it into a clarification request.
+    """
+    if not basis:
+        raise ValueError("basis_required")
+    if basis not in BASES:
+        raise ValueError(f"unknown_basis: {basis}")
+
+    def need(name: str):
+        v = measures.get(name)
+        if v is None:
+            raise ValueError(f"missing_measure: {name} is required for basis {basis}")
+        return v
+
+    if basis == "per_kg":
+        cents = ceil_div(to_milli(need("weight_kg")) * to_cents(rate), 1000)
+    elif basis == "percent":
+        cents = ceil_div(to_cents(need("base_amount")) * to_bp(rate), 10000)
+    elif basis == "per_teu":
+        cents = int(need("teu")) * to_cents(rate)
+    elif basis == "per_container":
+        cents = int(need("container_count")) * to_cents(rate)
+    elif basis == "per_cbm":
+        cents = ceil_div(to_milli(need("cbm")) * to_cents(rate), 1000)
+    else:  # per_revenue_ton
+        cents = ceil_div(to_milli(need("revenue_tons")) * to_cents(rate), 1000)
+
+    return {
+        "expected_amount": cents / 100,
+        "trace": {"basis": basis, "rate": rate,
+                  "measures": {k: v for k, v in measures.items() if v is not None}},
+    }
+
+
+def revenue_tons(cbm: float, weight_tonnes: float) -> float:
+    """W/M basis: the greater of measurement and weight. See sea-module.md."""
+    return max(to_milli(cbm), to_milli(weight_tonnes)) / 1000
+
+
+# --- CompareAmount -------------------------------------------------------------
+
+def compare_amount(
+    billed: float,
+    expected: float,
+    tolerance_abs: float = 0.01,
+    tolerance_pct: float = 0.0,
+) -> dict:
+    """Numeric comparison only. The flow returns no verdict symbol."""
+    b, e = to_cents(billed), to_cents(expected)
+    tol = max(to_cents(tolerance_abs), ceil_div(abs(e) * to_bp(tolerance_pct), 10000))
+    diff = b - e
+    if abs(diff) <= tol:
+        verdict = "match"
+    else:
+        verdict = "over" if diff > 0 else "under"
+    return {
+        "verdict": verdict,
+        "variance": diff / 100,
+        "trace": {"tolerance_cents": tol, "billed_cents": b, "expected_cents": e},
+    }
+
+
+def compare_weight(billed_kg: float, expected_kg: float,
+                   tolerance_kg: float = 0.01) -> dict:
+    """Weight comparison. Tolerance is floating-point noise only.
+
+    Not 0.5 kg: that was a proxy for unmodelled rounding and it failed both
+    ways, hiding a real 0.4 kg overcharge while firing on a legal round-up.
+    Rounding is modelled in billed_weight, so the expectation is exact.
+    """
+    b, e = to_milli(billed_kg), to_milli(expected_kg)
+    tol = to_milli(tolerance_kg)
+    diff = b - e
+    if abs(diff) <= tol:
+        verdict = "match"
+    else:
+        verdict = "over" if diff > 0 else "under"
+    return {"verdict": verdict, "variance_kg": diff / 1000}

@@ -1,0 +1,99 @@
+# Lane key normalization vectors.
+#
+# The contract side and the invoice side must produce the SAME key for the same
+# lane, or resolution finds nothing and raises a spurious gap. These vectors are
+# what both implementations have to agree on.
+
+normalize:
+  - name: sea port pair from UN/LOCODEs
+    lane_type: port_pair
+    origin: CNSHA
+    dest: NLRTM
+    expect: CNSHA-NLRTM
+
+  - name: lowercase and stray whitespace are normalized away
+    lane_type: port_pair
+    origin: "  cnsha "
+    dest: "nlrtm"
+    expect: CNSHA-NLRTM
+
+  - name: UN/LOCODE with a digit in the location part
+    lane_type: port_pair
+    origin: USNY1
+    dest: DEHAM
+    expect: USNY1-DEHAM
+
+  - name: air lane from IATA codes
+    lane_type: airport_pair
+    origin: PVG
+    dest: FRA
+    expect: PVG-FRA
+
+  - name: express zone lane carries the carrier, since zone numbers are carrier-specific
+    lane_type: zone
+    origin: CN5
+    dest: DE5
+    carrier_id: dhl_express
+    expect: DHL_EXPRESS:CN5-DE5
+
+  - name: global lane for a rate with no origin-destination dimension
+    lane_type: global
+    origin: ""
+    dest: ""
+    expect: GLOBAL
+
+errors:
+  - name: a place name is not a code — must raise, never be guessed
+    lane_type: port_pair
+    origin: Shanghai
+    dest: Rotterdam
+    raises: "is not a valid port_pair code"
+
+  - name: an IATA code is not a UN/LOCODE
+    lane_type: port_pair
+    origin: PVG
+    dest: FRA
+    raises: "is not a valid port_pair code"
+
+  - name: a UN/LOCODE is not an IATA code
+    lane_type: airport_pair
+    origin: CNSHA
+    dest: NLRTM
+    raises: "is not a valid airport_pair code"
+
+  - name: a zone lane without a carrier is rejected
+    lane_type: zone
+    origin: CN5
+    dest: DE5
+    raises: "needs carrier_id"
+
+  - name: a missing destination is rejected
+    lane_type: port_pair
+    origin: CNSHA
+    dest: ""
+    raises: "needs both an origin and a destination"
+
+  - name: an unknown lane_type is rejected
+    lane_type: region_pair
+    origin: ASIA
+    dest: EUROPE
+    raises: "unknown lane_type"
+
+  - name: a global lane with an origin is a contradiction
+    lane_type: global
+    origin: CNSHA
+    dest: ""
+    raises: "takes no origin or destination"
+
+roundtrip:
+  - {lane_key: CNSHA-NLRTM, lane_type: port_pair, origin: CNSHA, destination: NLRTM}
+  - {lane_key: PVG-FRA, lane_type: airport_pair, origin: PVG, destination: FRA}
+  - {lane_key: "DHL_EXPRESS:CN5-DE5", lane_type: zone, origin: CN5, destination: DE5, carrier_id: DHL_EXPRESS}
+  - {lane_key: GLOBAL, lane_type: global, origin: null, destination: null}
+
+directional:
+  # A rate agreed export-bound does not apply to the return leg. These keys must
+  # never collide, and reverse_lane exists for reporting only.
+  - {lane_key: CNSHA-NLRTM, reversed: NLRTM-CNSHA}
+  - {lane_key: PVG-FRA, reversed: FRA-PVG}
+  - {lane_key: "DHL_EXPRESS:CN5-DE5", reversed: "DHL_EXPRESS:DE5-CN5"}
