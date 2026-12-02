@@ -129,6 +129,9 @@ int(formatNumber(mul(<kg>, 1000), 'F0', 'en-US'))
 | `CompareAmount` | 纯计算 | 实收 vs 期望 + 容差 → 判定符号 |
 | `RecordAudit` | Dataverse 写入 | 落档核对结果（**记录留在租户内**） |
 
+定位相关的 3 个流见 `docs/rate-resolution.md` §9：`ResolveCarrier`、`ResolveRate`、`RaiseGap`。
+合计 10 个工具，仍在编排建议的 25–30 个以内。
+
 设计原则：
 
 1. **纯计算流不查数据，查询流不算数。** 便于单独测、单独授权，也便于日后替换数据源。
@@ -224,6 +227,11 @@ expected_cents = max(min(cand_own, cand_up...), minimum_charge_cents)
 来源。错误返回 `{"error": "basis_required"}`，由 skill 转成 ❓ 追问。
 
 ### 4.4 `LookupRate` / `LookupSurcharge`
+
+> ⚠️ 这两个流已**退化为 `ResolveRate` 的内部查询步骤**，不再作为 agent 工具单独暴露 ——
+> 避免 agent 绕过合同定位与优先级逻辑直接查表。完整的定位设计（承运商别名、优先级、
+> 四种结果、升级流程）见 **`docs/rate-resolution.md`**，那里还新增了
+> `ResolveCarrier` / `ResolveRate` / `RaiseGap` 三个流。
 
 Dataverse 查询，按**运单日期**落在 `effective_from` / `effective_to` 区间内取行。
 

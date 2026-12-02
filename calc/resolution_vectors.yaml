@@ -1,0 +1,187 @@
+# Contract and rate resolution vectors — the contract between this repo's
+# reference implementation and the ResolveCarrier / ResolveRate / RaiseGap flows.
+#
+# Design rule under test throughout: refuse rather than guess. Several vectors
+# exist specifically to assert that resolution does NOT tie-break.
+
+aliases:
+  carrier:
+    "dhl express (hong kong) limited": dhl_express
+    "dhl express": dhl_express
+    "sf express co., ltd.": sf_express
+    "meridian logistics bv": meridian
+  entity:
+    "acme hk ltd": acme_hk
+    "acme hk limited": acme_hk
+    "acme europe bv": acme_eu
+
+# A pool of rate rows the resolution vectors select from.
+rows:
+  - {rate_card_id: rc-dhl-hk-de, carrier_id: dhl_express, entity_id: acme_hk,
+     service: EXPRESS, lane_key: CN5-DE5, currency: USD,
+     effective_from: "2026-07-01", effective_to: "2026-12-31", precedence: 20}
+  - {rate_card_id: rc-dhl-hk-de-expired, carrier_id: dhl_express, entity_id: acme_hk,
+     service: EXPRESS, lane_key: CN5-DE5, currency: USD,
+     effective_from: "2026-01-01", effective_to: "2026-06-30", precedence: 20,
+     status: superseded}
+  - {rate_card_id: rc-dhl-hk-us-lapsed, carrier_id: dhl_express, entity_id: acme_hk,
+     service: EXPRESS, lane_key: CN5-US2, currency: USD,
+     effective_from: "2026-01-01", effective_to: "2026-11-30", precedence: 20}
+  - {rate_card_id: rc-spot-shanghai-rtm, carrier_id: meridian, entity_id: acme_eu,
+     service: FCL, lane_key: CNSHA-NLRTM, currency: USD,
+     effective_from: "2026-02-01", effective_to: "2026-02-28", precedence: 10,
+     quote_ref: ML-Q-26-0881}
+  - {rate_card_id: rc-annex-shanghai-rtm, carrier_id: meridian, entity_id: acme_eu,
+     service: FCL, lane_key: CNSHA-NLRTM, currency: USD,
+     effective_from: "2026-01-01", effective_to: "2026-12-31", precedence: 20}
+  - {rate_card_id: rc-tariff-shanghai-rtm, carrier_id: meridian, entity_id: acme_eu,
+     service: FCL, lane_key: CNSHA-NLRTM, currency: USD,
+     effective_from: "2026-01-01", effective_to: "2026-12-31", precedence: 30}
+  - {rate_card_id: rc-dup-a, carrier_id: sf_express, entity_id: acme_hk,
+     service: EXPRESS, lane_key: CN-US-W, currency: USD,
+     effective_from: "2026-01-01", effective_to: "2026-12-31", precedence: 20}
+  - {rate_card_id: rc-dup-b, carrier_id: sf_express, entity_id: acme_hk,
+     service: EXPRESS, lane_key: CN-US-W, currency: USD,
+     effective_from: "2026-06-01", effective_to: "2026-12-31", precedence: 20}
+  - {rate_card_id: rc-pending-air, carrier_id: meridian, entity_id: acme_eu,
+     service: AIR, lane_key: PVG-FRA, currency: USD,
+     effective_from: "2026-10-01", effective_to: "2026-12-31", precedence: 20,
+     status: in_review}
+  - {rate_card_id: rc-warehouse, carrier_id: meridian, entity_id: acme_eu,
+     service: STORAGE, lane_key: WH-RTM-01, currency: EUR,
+     effective_from: "2026-01-01", effective_to: "2026-12-31", precedence: 20,
+     domain: warehouse}
+
+resolve_carrier:
+  - name: subsidiary name on the invoice maps to the contracted carrier
+    carrier_as_billed: "DHL Express (Hong Kong) Limited"
+    entity_as_billed: "Acme HK Ltd"
+    expect: {outcome: resolved, carrier_id: dhl_express, entity_id: acme_hk}
+
+  - name: alias lookup is case and whitespace insensitive, never fuzzy
+    carrier_as_billed: "  DHL   EXPRESS  "
+    entity_as_billed: "ACME HK LIMITED"
+    expect: {outcome: resolved, carrier_id: dhl_express, entity_id: acme_hk}
+
+  - name: unknown carrier name escalates instead of guessing the closest
+    carrier_as_billed: "DHL Global Forwarding (Shenzhen) Co Ltd"
+    entity_as_billed: "Acme HK Ltd"
+    expect: {outcome: no_carrier_alias, missing: [carrier]}
+
+  - name: unknown billing entity also escalates
+    carrier_as_billed: "DHL Express"
+    entity_as_billed: "Acme Asia Pte Ltd"
+    expect: {outcome: no_carrier_alias, missing: [entity]}
+
+resolve_rate:
+  - name: single approved row in date — resolved
+    query: {carrier_id: dhl_express, entity_id: acme_hk, service: EXPRESS,
+            lane_key: CN5-DE5, currency: USD, shipment_date: "2026-11-05"}
+    expect: {outcome: resolved, rate_card_id: rc-dhl-hk-de}
+
+  - name: a superseded row from an earlier period does not compete
+    query: {carrier_id: dhl_express, entity_id: acme_hk, service: EXPRESS,
+            lane_key: CN5-DE5, currency: USD, shipment_date: "2026-11-05"}
+    expect: {outcome: resolved, rate_card_id: rc-dhl-hk-de}
+
+  - name: quote reference on the invoice pins the spot quote
+    query: {carrier_id: meridian, entity_id: acme_eu, service: FCL,
+            lane_key: CNSHA-NLRTM, currency: USD, shipment_date: "2026-02-12",
+            quote_ref: ML-Q-26-0881}
+    expect: {outcome: resolved, rate_card_id: rc-spot-shanghai-rtm, pinned_by_quote: true}
+
+  - name: without a quote reference the contract annex wins over the tariff
+    query: {carrier_id: meridian, entity_id: acme_eu, service: FCL,
+            lane_key: CNSHA-NLRTM, currency: USD, shipment_date: "2026-05-20"}
+    expect: {outcome: resolved, rate_card_id: rc-annex-shanghai-rtm, precedence_layer: 20}
+
+  # A spot quote is agreed per shipment. An unreferenced one must NOT win on
+  # precedence, or another shipment's quote gets applied to this invoice. The
+  # right answer is to ask, because the invoice may have omitted the reference.
+  - name: an unreferenced spot quote in window makes the resolution ambiguous
+    query: {carrier_id: meridian, entity_id: acme_eu, service: FCL,
+            lane_key: CNSHA-NLRTM, currency: USD, shipment_date: "2026-02-12"}
+    expect: {outcome: ambiguous,
+             candidates: [rc-annex-shanghai-rtm, rc-spot-shanghai-rtm, rc-tariff-shanghai-rtm]}
+
+  # The central refusal: two rows overlap in the same precedence layer. The
+  # newer one (rc-dup-b) is NOT chosen. Overlapping validity is a data defect
+  # the review gate should have blocked, and resolution must surface it.
+  - name: two overlapping rows in the same layer — ambiguous, no tie-break
+    query: {carrier_id: sf_express, entity_id: acme_hk, service: EXPRESS,
+            lane_key: CN-US-W, currency: USD, shipment_date: "2026-11-03"}
+    expect: {outcome: ambiguous, candidates: [rc-dup-a, rc-dup-b]}
+
+  - name: a rate exists but is still awaiting review — draft_only, not no_match
+    query: {carrier_id: meridian, entity_id: acme_eu, service: AIR,
+            lane_key: PVG-FRA, currency: USD, shipment_date: "2026-11-07"}
+    expect: {outcome: draft_only, gap_reason: draft_only, candidates: [rc-pending-air]}
+
+  - name: annex lapsed before the shipment — names the date as the missing dimension
+    query: {carrier_id: dhl_express, entity_id: acme_hk, service: EXPRESS,
+            lane_key: CN5-US2, currency: USD, shipment_date: "2026-12-03"}
+    expect: {outcome: no_match, gap_reason: no_rate_for_date, relaxed_dimension: shipment_date}
+
+  - name: new lane never entered
+    query: {carrier_id: dhl_express, entity_id: acme_hk, service: EXPRESS,
+            lane_key: CN5-FR3, currency: USD, shipment_date: "2026-11-05"}
+    expect: {outcome: no_match, gap_reason: no_lane, relaxed_dimension: lane_key}
+
+  - name: service not covered by any contract row
+    query: {carrier_id: dhl_express, entity_id: acme_hk, service: LCL,
+            lane_key: CN5-DE5, currency: USD, shipment_date: "2026-11-05"}
+    expect: {outcome: no_match, gap_reason: no_service, relaxed_dimension: service}
+
+  - name: no contract at all for this carrier and entity pair
+    query: {carrier_id: sf_express, entity_id: acme_eu, service: EXPRESS,
+            lane_key: CN-DE-1, currency: USD, shipment_date: "2026-11-05"}
+    expect: {outcome: no_match, gap_reason: no_contract}
+
+  # Warehouse rows must be invisible to a logistics query. The two domains have
+  # incompatible rate dimensions and must never resolve across each other.
+  - name: a warehouse row never satisfies a logistics query
+    query: {carrier_id: meridian, entity_id: acme_eu, service: STORAGE,
+            lane_key: WH-RTM-01, currency: EUR, shipment_date: "2026-11-05",
+            domain: logistics}
+    expect: {outcome: no_match}
+
+gap_key_stability:
+  - name: the same gap from two different invoices produces one key
+    a: {carrier_id: dhl_express, entity_id: acme_hk, service: EXPRESS,
+        lane_key: CN5-US2, currency: USD, shipment_date: "2026-12-03"}
+    b: {carrier_id: dhl_express, entity_id: acme_hk, service: EXPRESS,
+        lane_key: CN5-US2, currency: USD, shipment_date: "2026-12-19"}
+    reason: no_rate_for_date
+    same: true
+
+  - name: a different month is a different gap
+    a: {carrier_id: dhl_express, entity_id: acme_hk, service: EXPRESS,
+        lane_key: CN5-US2, currency: USD, shipment_date: "2026-12-03"}
+    b: {carrier_id: dhl_express, entity_id: acme_hk, service: EXPRESS,
+        lane_key: CN5-US2, currency: USD, shipment_date: "2027-01-03"}
+    reason: no_rate_for_date
+    same: false
+
+  - name: a different lane is a different gap
+    a: {carrier_id: dhl_express, entity_id: acme_hk, service: EXPRESS,
+        lane_key: CN5-US2, currency: USD, shipment_date: "2026-12-03"}
+    b: {carrier_id: dhl_express, entity_id: acme_hk, service: EXPRESS,
+        lane_key: CN5-DE5, currency: USD, shipment_date: "2026-12-03"}
+    reason: no_rate_for_date
+    same: false
+
+  - name: a different reason on the same dimensions is a different gap
+    a: {carrier_id: dhl_express, entity_id: acme_hk, service: EXPRESS,
+        lane_key: CN5-US2, currency: USD, shipment_date: "2026-12-03"}
+    b: {carrier_id: dhl_express, entity_id: acme_hk, service: EXPRESS,
+        lane_key: CN5-US2, currency: USD, shipment_date: "2026-12-03"}
+    reason: no_rate_for_date
+    reason_b: ambiguous
+    same: false
+
+routing:
+  - {reason: no_rate_for_date, owner: logistics_procurement, sla_business_days: 1}
+  - {reason: draft_only, owner: rate_reviewer, sla_business_days: 1}
+  - {reason: no_carrier_alias, owner: rate_entry, sla_business_days: 2}
+  - {reason: ambiguous, owner: rate_reviewer, sla_business_days: 2}
+  - {reason: no_contract, owner: logistics_procurement, sla_business_days: 3}

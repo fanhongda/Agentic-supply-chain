@@ -9,6 +9,9 @@
 
 **业务目标**：对一张物流发票做多维度交叉核对——合同价格表、运单实际重量尺寸、官方附加费通告——输出带证据的差异报告。
 
+**范围**：仅**物流费用**。仓储合同结构与计费维度完全不同（储位天数、CBM·月、进出库单位），
+是独立的费率模型而非"再加一个 module"，另行设计 → `docs/rate-resolution.md` §1。
+
 **两条硬约束决定了整个架构：**
 
 | | 约束 |
@@ -34,7 +37,8 @@
 |---|---|---|---|---|
 | **① 领域知识**（核对流程、各模式检查清单、Incoterm 判断） | `SKILL.md` + `references/*.md` | **Agent Skill**：ZIP 包含 `SKILL.md`（YAML frontmatter）+ 支持文件 **[A]** | ★★★★★ | **同一套规范，几乎可直接上传**。这是最大的利好 |
 | **② 确定性计算**（计费重量、附加费、比对、容差） | Python **参考实现**（不进生产） | **Agent flow**（Power Automate 云流）**[A]** | ★★☆☆☆ | 受 C3 所限无法共用一套实现。改为**双实现 + 共享测试向量**作为契约 → `docs/agent-flows.md` §6 |
-| **③ 事实数据**（合同价格表、附加费历史快照、运单） | YAML/SQLite 文件 | **Dataverse 表** 或由 MCP server 持有 **[A]** | ★★★☆☆ | 存储要换，但如果数据只经 ②的 MCP 接口访问，skill 层无感 |
+| **③ 事实数据**（合同价格表、附加费历史快照、运单） | YAML/SQLite 文件 | **Dataverse 表** **[A]** | ★★★☆☆ | 存储要换。费率的录入与审核流程见 `docs/rate-resolution.md` |
+| **③′ 合同与费率定位**（别名、优先级、缺口升级） | Python 参考实现 + 向量 | `ResolveCarrier` / `ResolveRate` / `RaiseGap` 三个流 | ★★☆☆☆ | 与 ② 同样的双实现契约。`calc/resolution.py` + `calc/resolution_vectors.yaml` |
 | **④ 评测用例** | `claude plugin eval` 的 `evals/` 目录 **[A]** | **Agent Evaluation 测试集** + Power Platform REST API **[A]** | ★★☆☆☆ | 文件格式不通用，但**用例语料（输入发票 + 期望结论）可移植**。按"语料与运行器分离"来组织 |
 
 **一句话架构**：
@@ -105,6 +109,25 @@ DEV 用 push 同步，TEST/PROD 用 `pac copilot pack` + `pac solution import`�
 - 单元测试、版本管理、审计日志都留在你自己的代码库里，不被任何一个平台绑定。
 
 **反面方案（不采用）**：把计算写成 skill 包里的 Python 脚本。Claude Code 能执行，但 Copilot Studio 的 skill 包虽然"可以包含 scripts" **[A]**，其执行模型与 Claude Code 不同，不能假定等价；且文档明确指出知识源场景下 *"agents can't write and run code"* **[A]**。**计算能力不能依赖平台恩赐。**
+
+### D1‴ · 费率先抽取入库并经人工审核，核对路径只读 approved ⭐（2026-12-02 新增）
+
+几十个物流合同下，**匹配错合同比算错金额更危险**：下游每一步都正常运行，只是建立在错误
+前提上。因此设计两条流水线，交汇于**费率中间库**，完整设计见 **`docs/rate-resolution.md`**。
+
+四个要点：
+
+1. **不要每次让模型读合同。** 费率一次性抽取为结构化行、经人工 maker-checker 审核后入库；
+   核对路径**只能看到 `approved` 行**。未经审核的费率绝不参与付款判定。
+2. **宁可拒绝，不可猜测。** 定位结果只有四种：`resolved` / `ambiguous` / `draft_only` /
+   `no_match`。同优先级层内多于一条就升级，**不选最新的、最便宜的、最像的**。
+3. **承运商名称用显式别名表，不做模糊匹配。** 发票印的是子公司名，合同签的是集团名；
+   一次错误匹配的代价远高于一次人工确认。别名表靠升级流程自然长大。
+4. **升级按"缺口"去重，不按发票。** 40 张发票撞同一个到期附件 = 1 个缺口、1 封邮件，
+   而不是 40 封。一封一封发的升级流程两周内就会被收件人规则归档。
+
+`no_match` 还会**逐维度放宽一次**以指出缺的是哪一维（最高频的是 `no_rate_for_date`：
+附件到期、续签未录），这样升级邮件才写得出有用的话。
 
 ### D2 · `SKILL.md` 的 description 必须是一行短句 ⭐
 
@@ -275,6 +298,16 @@ POST /copilotstudio/environments/{envId}/bots/{botId}/api/makerevaluation/testse
 - [ ] `pac copilot clone` 建立工作区，纳入仓库；**首次 clone 后比对本地与 UI**，确认 skill 与流都在
 - [ ] **返回值分页**，单次 < 5 MB（§4.3）
 
+**Phase 2.5 — 费率中间库与定位（2026-12-02 新增，与 Phase 2 并行）**
+- [x] 定位与升级流程设计 → `docs/rate-resolution.md`
+- [x] 定位规则参考实现 + 向量 → `calc/resolution.py`、`calc/resolution_vectors.yaml`（96 项 pytest）
+- [x] `pac copilot` 安装与同步手册 → `docs/pac-copilot-setup.md`
+- [ ] Dataverse 建表（含 `CarrierAlias` / `Entity` / `RateGap`，见 `rate-resolution.md` §10）
+- [ ] Rate Librarian agent（connected agent）+ 审核界面
+- [ ] `ResolveCarrier` / `ResolveRate` / `RaiseGap` 三个流
+- [ ] 升级邮件流（Office 365 Outlook 连接器，共享邮箱发出）
+- [ ] 首轮合同录入：按发票量排序，先覆盖前 80%
+
 **Phase 3 — 事实层（1 个月+）**
 - [ ] 附加费快照表（**按运单日期查历史值**）
 - [ ] EIA API 接入（美国陆运 FSC 的确定性验证）
@@ -316,6 +349,9 @@ POST /copilotstudio/environments/{envId}/bots/{botId}/api/makerevaluation/testse
 | ~~MCP server 无法从公司网络暴露~~ | **已发生**（C3）。方案已切换为 agent flow，见 D1′ | 已处理 |
 | **云流取整写错** | 0.5 kg 进位与重量档位误判重新出现，正是 Phase 0 刚修掉的那类错误 | 全整数运算 + `calc/vectors.yaml` 边界向量（含"恰为整数倍不得多进一档"）；流在租户内必须逐条过这批向量 |
 | **两套实现漂移** | 参考实现过了、生产流算错，或反之 | 向量是唯一事实源，改规则必须先改向量；每次改流都重跑一遍验收。漂移不能消除，只能可检测 |
+| **合同匹配错误** | 整张发票结论错误，且看起来完全正常 | 四种定位结果 + 绝不 tie-break + 显式别名表；`calc/resolution_vectors.yaml` 里专门有断言"同层两条无论顺序都保持 ambiguous" |
+| **几十个合同的首轮录入工作量** | 大量发票一开始都会撞升级流程 | 按发票量排序分批录入，先覆盖发票量前 80% 的合同，其余靠升级流程自然驱动 |
+| **Task agent 仅限 early release 环境** **[A]** | 逐份文档抽取的方案不可用 | 降级为在 flow 里对文档分段循环调用 prompt；见 `docs/rate-resolution.md` §8.1 |
 | **`pac copilot` 对较新组件往返不完整**（官方未保证 skills 等）**[C]** | 同步丢东西且不易察觉 | 首次 clone 后人工比对本地文件与 UI；把这一步写进 Phase 2 清单 |
 | Claude 模型 cross-geo 不过合规 | 需换 GPT 系模型，指令行为会漂移 | 评测语料已就位的话，换模型只是重跑一遍；这是 Phase 1 做评测的另一个理由 |
 | Copilot Studio 文档正在换代（harness/workflows 概念重命名） | 按文档设计的细节可能过时 | 所有配额与功能**在目标租户实测确认**；本文档每条事实都标了来源与核对日期 |

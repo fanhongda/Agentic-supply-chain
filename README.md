@@ -7,7 +7,9 @@ A collection of agentic tools and Claude skills for supply chain operations — 
 - [`design.md`](./design.md) — architecture, and how each asset maps onto the target platform
 - [`research/2026-11-landscape.md`](./research/2026-11-landscape.md) — open-source landscape, data sources, testing approaches
 - [`evals/README.md`](./evals/README.md) — the eval suite: platform-neutral corpus, graders, how to run it
-- [`docs/agent-flows.md`](./docs/agent-flows.md) — the calculation layer: seven agent flows, integer arithmetic, `pac copilot` sync
+- [`docs/rate-resolution.md`](./docs/rate-resolution.md) — how an invoice finds its contract and rate: extraction, human review, the rate store, and the escalation process
+- [`docs/agent-flows.md`](./docs/agent-flows.md) — the calculation layer: seven agent flows and integer arithmetic
+- [`docs/pac-copilot-setup.md`](./docs/pac-copilot-setup.md) — installing `pac`, the daily pull/push loop, deploying to TEST and PROD
 - [`calc/`](./calc/) — shared test vectors and the Python reference implementation that pins the pricing rules
 - [`docs/copilot-studio-prerequisites.md`](./docs/copilot-studio-prerequisites.md) — what IT and security need to confirm
 
@@ -28,6 +30,10 @@ implementation and the flow expressions, and they are the only thing that makes 
 ### [`logistics-billing-reconciliation`](./skills/logistics-billing-reconciliation/)
 
 A structured Claude skill for auditing freight invoices against source documents. Catches billing errors, unauthorized surcharges, and incoterm violations before you pay.
+
+**Scope:** logistics freight only. Warehouse billing is a separate rate model, not another
+transport mode — different contract structure, different charge dimensions, no lanes. See
+`docs/rate-resolution.md` §1.
 
 **Covers:**
 - **Express** — DHL Express, FedEx, Shun Feng: chargeable weight (carrier-specific divisors), fuel surcharge verification, duty/tax incoterm checks

@@ -1,0 +1,273 @@
+"""Reference implementation of contract and rate resolution.
+
+Same status as reference.py: NOT the production path. Production runs as the
+ResolveCarrier / ResolveRate / RaiseGap agent flows inside the tenant. This
+module pins the rules so they can be regression-tested for free, and so a
+mismatch during in-tenant acceptance is attributable.
+
+The governing principle, from docs/rate-resolution.md: refuse rather than
+guess. A wrong rate match produces a confident wrong verdict on the whole
+invoice, which is worse than no verdict at all. So resolution never picks the
+newest, the cheapest or the closest candidate -- more than one survivor in the
+highest-precedence layer is an escalation, not a tie-break.
+"""
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass, field
+
+# Dimensions a rate row is keyed on. Order matters: see relax order below.
+MATCH_DIMENSIONS = ("carrier_id", "entity_id", "service", "lane_key", "currency")
+
+# Which dimension to blame when the candidate set is empty. Relaxed one at a
+# time, in this order, because the earlier ones are the common operational
+# causes and make a more useful escalation message.
+RELAX_ORDER = ("shipment_date", "lane_key", "service", "currency")
+
+GAP_REASONS = (
+    "no_carrier_alias", "no_contract", "no_lane", "no_service", "no_currency",
+    "no_rate_for_date", "ambiguous", "draft_only", "rate_conflict",
+    "no_surcharge_basis",
+)
+
+
+@dataclass(frozen=True)
+class RateRow:
+    rate_card_id: str
+    carrier_id: str
+    entity_id: str
+    service: str
+    lane_key: str
+    currency: str
+    effective_from: str          # ISO date, inclusive
+    effective_to: str            # ISO date, inclusive
+    precedence: int              # 10 spot quote, 20 contract annex, 30 tariff
+    status: str = "approved"     # draft | in_review | approved | superseded | expired | rejected
+    domain: str = "logistics"
+    quote_ref: str | None = None
+
+
+@dataclass(frozen=True)
+class Query:
+    carrier_as_billed: str
+    entity_as_billed: str
+    service: str
+    lane_key: str
+    currency: str
+    shipment_date: str
+    domain: str = "logistics"
+    quote_ref: str | None = None
+    charge_type: str = "freight"
+    carrier_id: str | None = field(default=None)   # filled by resolve_carrier
+    entity_id: str | None = field(default=None)
+
+
+# --- ResolveCarrier ------------------------------------------------------------
+
+def normalize(name: str) -> str:
+    """Casefold and squeeze whitespace. Deliberately NOT fuzzy matching.
+
+    An alias table that grows by one human confirmation is cheaper than a fuzzy
+    match that silently maps an invoice to the wrong legal entity's contract.
+    """
+    return " ".join(name.split()).casefold()
+
+
+def resolve_carrier(query: Query, carrier_aliases: dict, entity_aliases: dict) -> dict:
+    """Map the names printed on the invoice to ids, or report the gap."""
+    c = carrier_aliases.get(normalize(query.carrier_as_billed))
+    e = entity_aliases.get(normalize(query.entity_as_billed))
+    if c is None or e is None:
+        return {
+            "outcome": "no_carrier_alias",
+            "missing": [n for n, v in (("carrier", c), ("entity", e)) if v is None],
+            "carrier_id": c,
+            "entity_id": e,
+        }
+    return {"outcome": "resolved", "carrier_id": c, "entity_id": e, "missing": []}
+
+
+# --- ResolveRate ---------------------------------------------------------------
+
+def _date_ok(row: RateRow, date: str) -> bool:
+    return row.effective_from <= date <= row.effective_to
+
+
+def _matches(row: RateRow, q: Query, ignore: str | None = None) -> bool:
+    if row.domain != q.domain:
+        return False
+    checks = {
+        "carrier_id": row.carrier_id == q.carrier_id,
+        "entity_id": row.entity_id == q.entity_id,
+        "service": row.service == q.service,
+        "lane_key": row.lane_key == q.lane_key,
+        "currency": row.currency == q.currency,
+        "shipment_date": _date_ok(row, q.shipment_date),
+    }
+    if ignore:
+        checks.pop(ignore, None)
+    return all(checks.values())
+
+
+def resolve_rate(q: Query, rows: list[RateRow]) -> dict:
+    """Resolve to exactly one approved rate row, or describe the gap.
+
+    Returns one of four outcomes: resolved, ambiguous, draft_only, no_match.
+    """
+    if q.carrier_id is None or q.entity_id is None:
+        raise ValueError("resolve_carrier must run first")
+
+    matched = [r for r in rows if r.status == "approved" and _matches(r, q)]
+
+    # A quote reference printed on the invoice pins that spot quote directly.
+    if q.quote_ref:
+        pinned = [r for r in matched if r.quote_ref == q.quote_ref]
+        if len(pinned) == 1:
+            return _resolved(pinned[0], matched, q, pinned_by_quote=True)
+        if len(pinned) > 1:
+            return _ambiguous(pinned, matched, q)
+
+    # A spot quote is agreed for one shipment, so an UNREFERENCED one must not
+    # win on precedence alone -- that would silently apply another shipment's
+    # quote to this one. It is excluded from the candidates, but its existence
+    # is itself the finding: the invoice may simply have omitted the reference,
+    # and only a human can say which applies.
+    unreferenced_quotes = [r for r in matched if r.quote_ref and r.quote_ref != q.quote_ref]
+    approved = [r for r in matched if r not in unreferenced_quotes]
+
+    counts = {}
+    for r in matched:
+        counts[r.precedence] = counts.get(r.precedence, 0) + 1
+
+    if unreferenced_quotes and approved:
+        out = _ambiguous(approved + unreferenced_quotes, matched, q)
+        out["trace"]["unreferenced_quotes"] = sorted(r.rate_card_id for r in unreferenced_quotes)
+        out["trace"]["note"] = (
+            "a spot quote covers this lane and date but the invoice carries no "
+            "quote reference; confirm which applies"
+        )
+        return out
+
+    if approved:
+        top = min(r.precedence for r in approved)
+        layer = [r for r in approved if r.precedence == top]
+        if len(layer) == 1:
+            return _resolved(layer[0], approved, q)
+        return _ambiguous(layer, approved, q)
+
+    # Nothing approved matched. Is something merely awaiting review?
+    pending = [r for r in rows if r.status in ("draft", "in_review") and _matches(r, q)]
+    if pending:
+        return {
+            "outcome": "draft_only",
+            "rate": None,
+            "candidates": [r.rate_card_id for r in pending],
+            "gap": _gap("draft_only", q),
+            "trace": {"counts_by_layer": counts, "pending": len(pending)},
+        }
+
+    # Genuinely absent. Relax one dimension at a time to name what is missing.
+    for dim in RELAX_ORDER:
+        relaxed = [r for r in rows if r.status == "approved" and _matches(r, q, ignore=dim)]
+        if relaxed:
+            reason = {
+                "shipment_date": "no_rate_for_date",
+                "lane_key": "no_lane",
+                "service": "no_service",
+                "currency": "no_currency",
+            }[dim]
+            return {
+                "outcome": "no_match",
+                "rate": None,
+                "candidates": [r.rate_card_id for r in relaxed],
+                "gap": _gap(reason, q, relaxed_dimension=dim),
+                "trace": {"counts_by_layer": counts, "relaxed_dimension": dim},
+            }
+
+    return {
+        "outcome": "no_match",
+        "rate": None,
+        "candidates": [],
+        "gap": _gap("no_contract", q),
+        "trace": {"counts_by_layer": counts},
+    }
+
+
+def _resolved(row: RateRow, approved: list[RateRow], q: Query,
+              pinned_by_quote: bool = False) -> dict:
+    counts = {}
+    for r in approved:
+        counts[r.precedence] = counts.get(r.precedence, 0) + 1
+    return {
+        "outcome": "resolved",
+        "rate": row,
+        "candidates": [],
+        "gap": None,
+        "trace": {
+            "precedence_layer": row.precedence,
+            "counts_by_layer": counts,
+            "pinned_by_quote": pinned_by_quote,
+        },
+    }
+
+
+def _ambiguous(layer: list[RateRow], approved: list[RateRow], q: Query) -> dict:
+    counts = {}
+    for r in approved:
+        counts[r.precedence] = counts.get(r.precedence, 0) + 1
+    return {
+        "outcome": "ambiguous",
+        "rate": None,
+        "candidates": sorted(r.rate_card_id for r in layer),
+        "gap": _gap("ambiguous", q),
+        "trace": {"precedence_layer": layer[0].precedence, "counts_by_layer": counts},
+    }
+
+
+# --- RaiseGap ------------------------------------------------------------------
+
+def gap_key(reason: str, q: Query) -> str:
+    """Stable dedup key for an escalation.
+
+    Grouped by the GAP, never by the invoice: forty invoices hitting the same
+    expired annex must produce one gap with hit_count 40, not forty emails.
+    The date is bucketed to the month so one expiry does not shatter into a gap
+    per day.
+    """
+    if reason not in GAP_REASONS:
+        raise ValueError(f"unknown gap reason: {reason}")
+    parts = (
+        reason,
+        q.domain,
+        q.carrier_id or normalize(q.carrier_as_billed),
+        q.entity_id or normalize(q.entity_as_billed),
+        q.service,
+        q.lane_key,
+        q.charge_type,
+        q.shipment_date[:7],          # YYYY-MM
+    )
+    return hashlib.sha256("|".join(parts).encode()).hexdigest()[:16]
+
+
+def _gap(reason: str, q: Query, **extra) -> dict:
+    return {"reason": reason, "gap_key": gap_key(reason, q), **extra}
+
+
+OWNERS = {
+    "no_rate_for_date": ("logistics_procurement", 1),
+    "draft_only": ("rate_reviewer", 1),
+    "no_carrier_alias": ("rate_entry", 2),
+    "ambiguous": ("rate_reviewer", 2),
+    "rate_conflict": ("rate_reviewer", 2),
+    "no_surcharge_basis": ("rate_entry", 2),
+    "no_contract": ("logistics_procurement", 3),
+    "no_lane": ("logistics_procurement", 3),
+    "no_service": ("logistics_procurement", 3),
+    "no_currency": ("logistics_procurement", 3),
+}
+
+
+def route(reason: str) -> dict:
+    """Owner and SLA in business days. Table lives in docs/rate-resolution.md."""
+    owner, sla = OWNERS[reason]
+    return {"owner": owner, "sla_business_days": sla}

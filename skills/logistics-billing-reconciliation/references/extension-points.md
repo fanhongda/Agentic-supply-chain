@@ -6,6 +6,18 @@ This file documents how to extend the skill to cover new billing types.
 
 ## Adding Warehouse Billing
 
+> ⚠️ **Scope decision (2026-12-02): warehouse is a separate rate model, not another
+> transport mode.** Its contracts are structured differently and its charges are keyed on
+> different dimensions entirely — storage per pallet-day or CBM-month, inbound and outbound
+> handling per unit, monthly minimums, value-added services. There are no lanes and no
+> weight breaks, and it resolves by billing period rather than by shipment date.
+>
+> So warehouse must NOT share the logistics rate table. Contracts and rate rows carry a
+> `domain` column (`logistics` / `warehouse`), resolution refuses to match across domains,
+> and warehouse gets its own resolution rules and its own design document. See
+> `docs/rate-resolution.md` §1. The steps below remain valid for the skill-side module;
+> the data model is the larger piece of work.
+
 When ready to add warehouse billing reconciliation:
 
 1. Create `references/warehouse-module.md` with the warehouse billing checklist.
