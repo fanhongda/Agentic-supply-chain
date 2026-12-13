@@ -7,6 +7,8 @@ A collection of agentic tools and Claude skills for supply chain operations — 
 - [`design.md`](./design.md) — architecture, and how each asset maps onto the target platform
 - [`research/2026-11-landscape.md`](./research/2026-11-landscape.md) — open-source landscape, data sources, testing approaches
 - [`evals/README.md`](./evals/README.md) — the eval suite: platform-neutral corpus, graders, how to run it
+- [`docs/rate-intake.md`](./docs/rate-intake.md) — getting rates out of heterogeneous forwarder spreadsheets, standard RFQs and loose text, without losing the remarks
+- [`forwarder-profiles/`](./forwarder-profiles/) — one reviewed layout mapping per forwarder template, so a spreadsheet is interpreted once rather than re-read every renewal
 - [`docs/rate-resolution.md`](./docs/rate-resolution.md) — how an invoice finds its contract and rate: extraction, human review, the rate store, and the escalation process
 - [`dataverse/tables.yaml`](./dataverse/tables.yaml) — the rate store as a buildable spec: 11 tables, columns, constraints, views
 - [`docs/escalation-templates.md`](./docs/escalation-templates.md) — the escalation emails, one thread per gap

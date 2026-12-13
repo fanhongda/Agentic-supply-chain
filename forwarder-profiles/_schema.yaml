@@ -1,0 +1,93 @@
+# Forwarder profile schema.
+#
+# A profile is a one-time, human-reviewed mapping from one forwarder's Excel
+# template to our draft-row schema. Written once per forwarder per template,
+# then used deterministically for every renewal that matches its fingerprint.
+#
+# Why this exists: you have dozens of contracts but a far smaller number of
+# forwarders, and each forwarder's template is stable across renewals. The
+# expensive, error-prone step is INTERPRETING the layout, and that only has to
+# happen once. Re-reading every cell with a model on every file would make the
+# same figure resolvable differently on different days, which is the one thing
+# a rate store must never do.
+#
+# The model's job is to AUTHOR this file. A human reviews it. After that,
+# parsing is mechanical.
+
+profile_id: string            # <forwarder>-<scope>-v<n>, e.g. acme-fcl-v1
+forwarder_id: string          # resolves against the Carrier table
+template_note: string         # what this template is, in one line
+version: integer
+status: draft | approved      # only approved profiles may parse production files
+authored_by: string
+reviewed_by: string           # must differ from authored_by
+reviewed_on: date
+
+# --- Does this profile fit the file in front of us? --------------------------
+# Checked BEFORE parsing. A mismatch means the forwarder changed their template:
+# stop, and have a new profile version authored and reviewed. Never best-effort
+# parse a file whose layout was not confirmed -- a shifted header row silently
+# maps every rate to the wrong lane.
+applies_to:
+  file_name_pattern: string           # glob, advisory only
+  sheet_name_pattern: string          # glob
+  fingerprint:                        # ALL must hold
+    - {cell: string, equals: string}
+    - {cell: string, contains: string}
+    - {cell: string, matches: string} # regex
+
+# --- Where the numbers are ---------------------------------------------------
+layout:
+  orientation: matrix | long
+
+  header_rows: [integer]              # 1-indexed
+  first_data_row: integer
+  last_data_row: integer | auto       # auto = until a fully blank row
+
+  # long format: one row per rate
+  columns:
+    <field>: column letter            # e.g. pol: A, pod: B, rate: D
+
+  # matrix format: lanes down the side, breaks or container types across the top
+  matrix:
+    row_dimension:
+      name: lane | zone
+      columns: {<field>: column letter}
+    col_dimension:
+      name: weight_break | container_type | service
+      header_row: integer
+      from_col: column letter
+      to_col: column letter
+    value_range: {from_col: column letter, to_col: column letter}
+
+  units:
+    currency: {source: cell | column | fixed, cell: string, column: string, value: string}
+    amount_scale: number              # 1, or 1000 where the sheet is in thousands
+    weight_unit: kg | lb
+
+  remarks:
+    columns: [column letter]          # free-text remark columns
+    footnote_markers: {column: string, pattern: string}
+    footnote_block: {sheet: string, from_row: integer}
+
+# --- What the file never states, and we know anyway --------------------------
+fixed_values:
+  domain: logistics
+  precedence: integer                 # 10 spot quote | 20 contract | 30 tariff
+  lane_type: zone | port_pair | airport_pair | global
+  service: string
+  aggregation: per_piece | shipment_total
+  divisor: integer
+  increment_kg: number
+  # Anything not stated by the file AND not known for this forwarder must be
+  # left out here, so the row carries a null and a flag. A fixed_value is a
+  # claim about the contract, not a convenience default.
+
+# --- Checks that must pass, or the file is rejected --------------------------
+checks:
+  - expect_rows_between: [integer, integer]
+  - require_non_empty: [<field>, ...]
+  - cells_parsed_equals_range: boolean   # every cell in value_range became a row
+  - reproduce_example:                   # the sheet's own worked example
+      cell: string
+      expect_match: true

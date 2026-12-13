@@ -1,0 +1,200 @@
+# Rate condition vectors — the contract between this repo's reference
+# implementation and the flow that evaluates conditions at audit time.
+#
+# The source_text fields are the kind of remark these conditions come from.
+# They are what a forwarder actually writes in the remarks column, which is
+# where the clause that invalidates a rate usually lives.
+
+evaluate:
+  - name: weight threshold met
+    conditions:
+      - {type: min_chargeable_weight, op: ">=", value: 500, source_text: "500kgs以上适用此价"}
+    facts: {chargeable_weight_kg: 620}
+    expect: {applicability: applicable, enforceability: enforceable}
+
+  - name: weight threshold not met — the rate does not apply to this shipment
+    conditions:
+      - {type: min_chargeable_weight, op: ">=", value: 500, source_text: "500kgs以上适用此价"}
+    facts: {chargeable_weight_kg: 380}
+    expect: {applicability: not_applicable, violated: [min_chargeable_weight]}
+
+  # The central rule: an unknown fact must never be read as a satisfied
+  # condition. Defaulting to satisfied would price a 380 kg shipment at the
+  # 500 kg rate and call it correct.
+  - name: weight unknown — undetermined, never assumed satisfied
+    conditions:
+      - {type: min_chargeable_weight, op: ">=", value: 500, source_text: "500kgs以上适用此价"}
+    facts: {}
+    expect: {applicability: undetermined, unknown_facts: [chargeable_weight_kg]}
+
+  - name: LCL minimum volume met
+    conditions:
+      - {type: min_cbm, op: ">=", value: 3, source_text: "每票最低3CBM起"}
+    facts: {cbm: 4.2}
+    expect: {applicability: applicable}
+
+  - name: container type not covered by the rate
+    conditions:
+      - {type: container_types_allowed, values: [20GP, 40GP],
+         source_text: "仅适用20GP/40GP，40HC另询"}
+    facts: {container_type: 40HC}
+    expect: {applicability: not_applicable, violated: [container_types_allowed]}
+
+  - name: incoterm outside the quoted scope
+    conditions:
+      - {type: incoterms_allowed, values: [FOB, FCA], source_text: "仅限FOB/FCA，DDP另询"}
+    facts: {incoterm: DDP}
+    expect: {applicability: not_applicable, violated: [incoterms_allowed]}
+
+  - name: dangerous goods excluded
+    conditions:
+      - {type: commodity_excluded, values: [DG, lithium],
+         source_text: "不接危险品及锂电池，仅限普货"}
+    facts: {commodity_class: DG}
+    expect: {applicability: not_applicable, violated: [commodity_excluded]}
+
+  - name: general cargo passes a dangerous-goods exclusion
+    conditions:
+      - {type: commodity_excluded, values: [DG, lithium], source_text: "仅限普货"}
+    facts: {commodity_class: general}
+    expect: {applicability: applicable}
+
+  - name: shipment inside an excluded period
+    conditions:
+      - {type: excluded_date_ranges,
+         ranges: [{from: "2027-02-10", to: "2027-02-24"}],
+         source_text: "春节期间（2/10-2/24）不适用，另行报价"}
+    facts: {shipment_date: "2027-02-15"}
+    expect: {applicability: not_applicable, violated: [excluded_date_ranges]}
+
+  - name: shipment just outside an excluded period
+    conditions:
+      - {type: excluded_date_ranges,
+         ranges: [{from: "2027-02-10", to: "2027-02-24"}],
+         source_text: "春节期间（2/10-2/24）不适用"}
+    facts: {shipment_date: "2027-02-25"}
+    expect: {applicability: applicable}
+
+  - name: booking confirmation required and present
+    conditions:
+      - {type: requires_booking_confirmation, source_text: "舱位需提前确认"}
+    facts: {booking_confirmed: true}
+    expect: {applicability: applicable}
+
+  - name: booking confirmation required and absent
+    conditions:
+      - {type: requires_booking_confirmation, source_text: "舱位需提前确认"}
+    facts: {booking_confirmed: false}
+    expect: {applicability: not_applicable, violated: [requires_booking_confirmation]}
+
+  # Enforceability is a separate axis from applicability. The rate applies, but
+  # a variance from it cannot be asserted as an overcharge, so the auditor caps
+  # its verdict at a clarification.
+  - name: a non-binding rate applies but cannot be enforced
+    conditions:
+      - {type: non_binding, source_text: "以实际订舱价格为准，仅供参考"}
+    facts: {chargeable_weight_kg: 800}
+    expect: {applicability: applicable, enforceability: not_enforceable}
+
+  - name: a remark that could not be typed blocks enforcement, and is not dropped
+    conditions:
+      - {type: unparsed, source_text: "旺季另议，具体以邮件确认为准"}
+    facts: {chargeable_weight_kg: 800}
+    expect: {applicability: applicable, enforceability: not_enforceable}
+
+  - name: several conditions, one violated — not applicable regardless of the rest
+    conditions:
+      - {type: min_chargeable_weight, op: ">=", value: 100, source_text: "100kg起"}
+      - {type: incoterms_allowed, values: [FOB], source_text: "仅限FOB"}
+      - {type: all_in, source_text: "全包价"}
+    facts: {chargeable_weight_kg: 500, incoterm: CIF}
+    expect: {applicability: not_applicable, violated: [incoterms_allowed]}
+
+  - name: violated outranks undetermined
+    conditions:
+      - {type: min_chargeable_weight, op: ">=", value: 100, source_text: "100kg起"}
+      - {type: incoterms_allowed, values: [FOB], source_text: "仅限FOB"}
+    facts: {incoterm: CIF}
+    expect: {applicability: not_applicable, violated: [incoterms_allowed]}
+
+  - name: upper weight bound exceeded — a rate band has a ceiling too
+    conditions:
+      - {type: max_chargeable_weight, op: "<=", value: 1000,
+         source_text: "1000kg以内适用，超过另询"}
+    facts: {chargeable_weight_kg: 1250}
+    expect: {applicability: not_applicable, violated: [max_chargeable_weight]}
+
+  - name: upper volume bound respected
+    conditions:
+      - {type: max_cbm, op: "<=", value: 15, source_text: "15CBM以内走LCL价"}
+    facts: {cbm: 9.5}
+    expect: {applicability: applicable}
+
+  - name: minimum piece count not met
+    conditions:
+      - {type: min_pieces, op: ">=", value: 5, source_text: "5件起"}
+    facts: {pieces: 2}
+    expect: {applicability: not_applicable, violated: [min_pieces]}
+
+  - name: required routing not used
+    conditions:
+      - {type: routing_required, values: [via_HKG],
+         source_text: "经香港中转，直航另询"}
+    facts: {routing: direct}
+    expect: {applicability: not_applicable, violated: [routing_required]}
+
+  - name: a volume commitment is context, not a gate on this shipment
+    conditions:
+      - {type: volume_commitment,
+         source_text: "基于月均20票，低于此量承运商保留调价权"}
+    facts: {chargeable_weight_kg: 300}
+    expect: {applicability: applicable, enforceability: enforceable}
+
+scope:
+  - name: an all-in rate covers fuel unless it says otherwise
+    conditions: [{type: all_in, source_text: "全包价，含所有附加费"}]
+    charge: fuel
+    expect: "yes"
+
+  - name: an all-in rate that explicitly excludes a charge does not cover it
+    conditions:
+      - {type: all_in, source_text: "全包价"}
+      - {type: excludes_charges, values: [dhc], source_text: "不含目的港费用"}
+    charge: dhc
+    expect: "no"
+
+  - name: a charge named as excluded is billable separately
+    conditions: [{type: excludes_charges, values: [fuel], source_text: "不含燃油附加费"}]
+    charge: fuel
+    expect: "no"
+
+  - name: a charge named as included must not be billed again
+    conditions: [{type: includes_charges, values: [thc], source_text: "已含起运港THC"}]
+    charge: thc
+    expect: "yes"
+
+  - name: silence on a charge, with no all-in clause, is unknown — ask
+    conditions: [{type: min_cbm, op: ">=", value: 1, source_text: "最低1CBM"}]
+    charge: fuel
+    expect: "unknown"
+
+errors:
+  - name: an unknown condition type is rejected, never ignored
+    conditions: [{type: subject_to_mood, source_text: "看情况"}]
+    facts: {}
+    raises: "unknown condition type"
+
+  - name: a threshold without a value is rejected
+    conditions: [{type: min_chargeable_weight, op: ">="}]
+    facts: {chargeable_weight_kg: 100}
+    raises: "is missing"
+
+  - name: an unknown operator is rejected
+    conditions: [{type: min_chargeable_weight, op: "~=", value: 500}]
+    facts: {chargeable_weight_kg: 100}
+    raises: "unknown threshold operator"
+
+  - name: a membership condition without values is rejected
+    conditions: [{type: incoterms_allowed}]
+    facts: {incoterm: FOB}
+    raises: "is missing"

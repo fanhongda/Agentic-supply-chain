@@ -1,0 +1,65 @@
+# EXAMPLE PROFILE — not for production use.
+#
+# Written against a fabricated sheet to show the shape. Replace with real
+# profiles once sample files are available. The layout below is the common
+# awkward case: a matrix with container types across the top, a two-row header,
+# the currency stated once in a corner cell, and remarks in a trailing column
+# plus a footnote block on another sheet.
+
+profile_id: acme-fcl-v1
+forwarder_id: acme_forwarder
+template_note: "ACME ocean FCL rate sheet, matrix by container type, 2026 template"
+version: 1
+status: draft
+authored_by: rate-librarian
+reviewed_by: null
+reviewed_on: null
+
+applies_to:
+  file_name_pattern: "ACME*FCL*.xlsx"
+  sheet_name_pattern: "FCL Rates*"
+  fingerprint:
+    - {cell: A1, contains: "ACME LOGISTICS"}
+    - {cell: A4, equals: "POL"}
+    - {cell: B4, equals: "POD"}
+    - {cell: D4, equals: "20GP"}
+
+layout:
+  orientation: matrix
+  header_rows: [4]
+  first_data_row: 5
+  last_data_row: auto
+
+  matrix:
+    row_dimension:
+      name: lane
+      columns: {pol: A, pod: B}
+    col_dimension:
+      name: container_type
+      header_row: 4
+      from_col: D
+      to_col: F
+    value_range: {from_col: D, to_col: F}
+
+  units:
+    currency: {source: cell, cell: C2}
+    amount_scale: 1
+
+  remarks:
+    columns: [G]
+    footnote_markers: {column: A, pattern: "^\\*+$"}
+    footnote_block: {sheet: "Notes", from_row: 1}
+
+fixed_values:
+  domain: logistics
+  precedence: 20
+  lane_type: port_pair
+  service: FCL
+  # No divisor or increment: FCL does not use them. An air profile would need
+  # them, and would leave them out rather than guess if the file is silent.
+
+checks:
+  - expect_rows_between: [10, 400]
+  - require_non_empty: [pol, pod]
+  - cells_parsed_equals_range: true
+  - reproduce_example: {cell: J2, expect_match: true}

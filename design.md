@@ -129,6 +129,26 @@ DEV 用 push 同步，TEST/PROD 用 `pac copilot pack` + `pac solution import`�
 `no_match` 还会**逐维度放宽一次**以指出缺的是哪一维（最高频的是 `no_rate_for_date`：
 附件到期、续签未录），这样升级邮件才写得出有用的话。
 
+### D1⁗ · Excel 按货代写一次 profile，备注转为类型化条件 ⭐（2026-12-13 新增）
+
+实际费率数据以 Excel 为主：各家货代格式不同、RFQ 我方格式但备注差异大、还有散落在文本里的
+信息。完整设计见 **`docs/rate-intake.md`**。
+
+三个要点：
+
+1. **不是「蒸馏」，是「转录」。** 蒸馏隐含压缩，而费率表里最要紧的恰恰是看起来像噪声的
+   备注。输出要比原文**更结构化**，信息量只增不减。
+2. **Excel 的异构性是有界的** —— 货代只有十几家，且每家模板在续签之间稳定。所以**一次性
+   写 profile + 之后确定性解析**，而不是每次让模型读单元格。后者会让同一个数字在不同日子
+   解析出不同的值，这是费率库绝不能有的性质。profile 指纹不匹配时**停，不退化成
+   best-effort 解析** —— 表头偏一行，所有费率挂到错误航线，而输出看起来毫无异常。
+3. **备注转为类型化条件，分两个轴求值**：适用性（这票货适不适用）与可主张性（偏离能不能
+   判超收）。「以实际订舱价为准」这类费率适用但不可主张，核对结论上限为 ❓。
+   **未知绝不等于满足**；无法类型化的备注标 `unparsed` 并保留原文，使该费率不可主张 ——
+   理由恰恰是没人机械读过它。
+
+省人力的关键：**评审 profile 是一次性成本，评审费率行是永久性成本**。通道 A 的人力应花在前者。
+
 ### D2 · `SKILL.md` 的 description 必须是一行短句 ⭐
 
 **现状问题**：当前 `description` 是 **821 字符、5 句话**。Copilot Studio 的 skill 加载有硬性校验，*"Description too long — The effective description is longer than the model-facing catalog can accept"* 会导致**该 skill 被静默跳过**（agent 其余部分照常加载）**[A]**。
@@ -309,6 +329,10 @@ POST /copilotstudio/environments/{envId}/bots/{botId}/api/makerevaluation/testse
 - [ ] `ResolveCarrier` / `ResolveRate` / `RaiseGap` 三个流
 - [x] 升级邮件**文案**（4 类模板 + 按 reason 的 detail 文案）→ `docs/escalation-templates.md`
 - [ ] 邮件流实现（需租户）
+- [x] 采集设计（三条进料通道、profile 机制、条件类型表）→ `docs/rate-intake.md`
+- [x] 条件求值参考实现 + 向量 → `calc/conditions.py`、`calc/condition_vectors.yaml`
+- [x] forwarder profile schema + 示例 → `forwarder-profiles/`
+- [ ] **待你提供 2–3 份真实货代 Excel 与 10–20 条真实备注原文**（见 `rate-intake.md` §8）
 - [ ] 首轮合同录入：按发票量排序，先覆盖前 80%
 
 **Phase 3 — 事实层（1 个月+）**
