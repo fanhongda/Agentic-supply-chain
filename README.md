@@ -7,6 +7,7 @@ A collection of agentic tools and Claude skills for supply chain operations — 
 - [`design.md`](./design.md) — architecture, and how each asset maps onto the target platform
 - [`research/2026-11-landscape.md`](./research/2026-11-landscape.md) — open-source landscape, data sources, testing approaches
 - [`evals/README.md`](./evals/README.md) — the eval suite: platform-neutral corpus, graders, how to run it
+- [`docs/vscode-copilot-setup.md`](./docs/vscode-copilot-setup.md) — trying the skills in VS Code + GitHub Copilot agent mode: no install step, two settings, and what a working run looks like
 - [`docs/rate-intake.md`](./docs/rate-intake.md) — getting rates out of heterogeneous forwarder spreadsheets, standard RFQs and loose text, without losing the remarks
 - [`forwarder-profiles/`](./forwarder-profiles/) — one reviewed layout mapping per forwarder template, so a spreadsheet is interpreted once rather than re-read every renewal
 - [`docs/rate-resolution.md`](./docs/rate-resolution.md) — how an invoice finds its contract and rate: extraction, human review, the rate store, and the escalation process
@@ -26,6 +27,10 @@ with GitHub as the source of truth and `pac copilot` as the sync. See `design.md
 Two rules for contributions: domain knowledge stays in `SKILL.md` + `references/`, and any pricing
 rule change starts in `calc/vectors.yaml` — the vectors are the contract between the Python reference
 implementation and the flow expressions, and they are the only thing that makes drift detectable.
+
+The skills follow the Agent Skills open standard, so they load in **GitHub Copilot agent mode** as
+well. `skills/` is authoritative; `.github/skills/` is a generated mirror kept in step by
+`python3 tools/sync_skills.py` and checked in CI. See `docs/vscode-copilot-setup.md`.
 
 ---
 

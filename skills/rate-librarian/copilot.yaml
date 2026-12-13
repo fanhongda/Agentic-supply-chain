@@ -1,0 +1,12 @@
+# Copilot-specific frontmatter, merged into .github/skills/ by
+# tools/sync_skills.py. Kept out of the canonical SKILL.md because `context` is
+# experimental and other harnesses also read that file.
+
+# Reading a forty-page rate annex cell by cell produces a lot of intermediate
+# detail that the parent conversation does not need -- only the draft rows and
+# the open questions do. A forked context runs the skill in its own subagent and
+# returns just its result.
+#   Requires the github.copilot.chat.skillTool.enabled setting in VS Code.
+context: fork
+
+argument-hint: "[rate file or contract document]"

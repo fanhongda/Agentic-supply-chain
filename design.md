@@ -149,6 +149,36 @@ DEV 用 push 同步，TEST/PROD 用 `pac copilot pack` + `pac solution import`�
 
 省人力的关键：**评审 profile 是一次性成本，评审费率行是永久性成本**。通道 A 的人力应花在前者。
 
+### D1⁵ · skill 以 Agent Skills 开放标准为准，多宿主只做目录镜像（2026-12-13 新增）
+
+VS Code 的 Copilot agent 模式支持的 **Agent Skills 就是同一套开放标准**（`SKILL.md` +
+YAML frontmatter + 同目录支持文件），所以 skill 不需要为任何一个宿主重写，只需要放在
+各宿主认的目录里 **[A]**：
+
+| 宿主 | 项目级位置 |
+|---|---|
+| Copilot | `.github/skills/` |
+| Anthropic Claude | `.claude/skills/` |
+| OpenAI Codex | `.agents/skills/` |
+
+做法：**`skills/` 为唯一权威源**（评测套件跑的是它），`.github/skills/` 为生成镜像，
+由 `tools/sync_skills.py` 维护并在 CI 里校验漂移。不用软链接是因为 git 软链接在
+Windows 检出上不可靠，而团队机器是 Windows。
+
+两条值得记的约束 **[A]**：
+
+- `name` 必须与目录名一致、只许小写字母数字连字符、上限 64 字符；**违反会静默加载失败**，
+  不报错。同步脚本在同步时就挡掉，而不是等到 VS Code 里查不出来。
+- `description` 上限 **1024 字符** —— 比 Copilot Studio 的「单行摘要」宽松得多。
+  我们的 182/173 字符两边都过。
+
+**宿主特定字段走 overlay**：`skills/<name>/copilot.yaml` 的键在同步时并入镜像的
+frontmatter。这样 `context: fork`（实验性）之类的字段不污染权威源，万一被移除，
+删 overlay 重新同步即可。
+
+`rate-librarian` 设了 `context: fork` —— 官方内置的 subagent 机制，skill 在独立上下文里
+执行、只把最终结果返回父 agent。这正好是 `docs/rate-intake.md` §5 要的那个「逐份文档抽取」。
+
 ### D2 · `SKILL.md` 的 description 必须是一行短句 ⭐
 
 **现状问题**：当前 `description` 是 **821 字符、5 句话**。Copilot Studio 的 skill 加载有硬性校验，*"Description too long — The effective description is longer than the model-facing catalog can accept"* 会导致**该 skill 被静默跳过**（agent 其余部分照常加载）**[A]**。
