@@ -22,3 +22,5 @@ jobs:
         run: python3 -m pytest calc/ -q
       - name: Eval cases are current with the corpus
         run: python3 evals/build.py --check
+      - name: Copilot skill mirror is current with skills/
+        run: python3 tools/sync_skills.py --check

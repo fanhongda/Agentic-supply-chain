@@ -1,0 +1,8 @@
+# Copilot-specific frontmatter, merged into .github/skills/ by
+# tools/sync_skills.py.
+#
+# No `context: fork` here on purpose: the audit's reasoning IS the deliverable,
+# and the user usually wants to follow up on individual lines in the same
+# conversation. Forking would hide the working and return only the report.
+
+argument-hint: "[freight invoice, plus any supporting documents]"

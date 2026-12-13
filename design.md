@@ -129,6 +129,56 @@ DEV 用 push 同步，TEST/PROD 用 `pac copilot pack` + `pac solution import`�
 `no_match` 还会**逐维度放宽一次**以指出缺的是哪一维（最高频的是 `no_rate_for_date`：
 附件到期、续签未录），这样升级邮件才写得出有用的话。
 
+### D1⁗ · Excel 按货代写一次 profile，备注转为类型化条件 ⭐（2026-12-13 新增）
+
+实际费率数据以 Excel 为主：各家货代格式不同、RFQ 我方格式但备注差异大、还有散落在文本里的
+信息。完整设计见 **`docs/rate-intake.md`**。
+
+三个要点：
+
+1. **不是「蒸馏」，是「转录」。** 蒸馏隐含压缩，而费率表里最要紧的恰恰是看起来像噪声的
+   备注。输出要比原文**更结构化**，信息量只增不减。
+2. **Excel 的异构性是有界的** —— 货代只有十几家，且每家模板在续签之间稳定。所以**一次性
+   写 profile + 之后确定性解析**，而不是每次让模型读单元格。后者会让同一个数字在不同日子
+   解析出不同的值，这是费率库绝不能有的性质。profile 指纹不匹配时**停，不退化成
+   best-effort 解析** —— 表头偏一行，所有费率挂到错误航线，而输出看起来毫无异常。
+3. **备注转为类型化条件，分两个轴求值**：适用性（这票货适不适用）与可主张性（偏离能不能
+   判超收）。「以实际订舱价为准」这类费率适用但不可主张，核对结论上限为 ❓。
+   **未知绝不等于满足**；无法类型化的备注标 `unparsed` 并保留原文，使该费率不可主张 ——
+   理由恰恰是没人机械读过它。
+
+省人力的关键：**评审 profile 是一次性成本，评审费率行是永久性成本**。通道 A 的人力应花在前者。
+
+### D1⁵ · skill 以 Agent Skills 开放标准为准，多宿主只做目录镜像（2026-12-13 新增）
+
+VS Code 的 Copilot agent 模式支持的 **Agent Skills 就是同一套开放标准**（`SKILL.md` +
+YAML frontmatter + 同目录支持文件），所以 skill 不需要为任何一个宿主重写，只需要放在
+各宿主认的目录里 **[A]**：
+
+| 宿主 | 项目级位置 |
+|---|---|
+| Copilot | `.github/skills/` |
+| Anthropic Claude | `.claude/skills/` |
+| OpenAI Codex | `.agents/skills/` |
+
+做法：**`skills/` 为唯一权威源**（评测套件跑的是它），`.github/skills/` 为生成镜像，
+由 `tools/sync_skills.py` 维护并在 CI 里校验漂移。不用软链接是因为 git 软链接在
+Windows 检出上不可靠，而团队机器是 Windows。
+
+两条值得记的约束 **[A]**：
+
+- `name` 必须与目录名一致、只许小写字母数字连字符、上限 64 字符；**违反会静默加载失败**，
+  不报错。同步脚本在同步时就挡掉，而不是等到 VS Code 里查不出来。
+- `description` 上限 **1024 字符** —— 比 Copilot Studio 的「单行摘要」宽松得多。
+  我们的 182/173 字符两边都过。
+
+**宿主特定字段走 overlay**：`skills/<name>/copilot.yaml` 的键在同步时并入镜像的
+frontmatter。这样 `context: fork`（实验性）之类的字段不污染权威源，万一被移除，
+删 overlay 重新同步即可。
+
+`rate-librarian` 设了 `context: fork` —— 官方内置的 subagent 机制，skill 在独立上下文里
+执行、只把最终结果返回父 agent。这正好是 `docs/rate-intake.md` §5 要的那个「逐份文档抽取」。
+
 ### D2 · `SKILL.md` 的 description 必须是一行短句 ⭐
 
 **现状问题**：当前 `description` 是 **821 字符、5 句话**。Copilot Studio 的 skill 加载有硬性校验，*"Description too long — The effective description is longer than the model-facing catalog can accept"* 会导致**该 skill 被静默跳过**（agent 其余部分照常加载）**[A]**。
@@ -309,6 +359,10 @@ POST /copilotstudio/environments/{envId}/bots/{botId}/api/makerevaluation/testse
 - [ ] `ResolveCarrier` / `ResolveRate` / `RaiseGap` 三个流
 - [x] 升级邮件**文案**（4 类模板 + 按 reason 的 detail 文案）→ `docs/escalation-templates.md`
 - [ ] 邮件流实现（需租户）
+- [x] 采集设计（三条进料通道、profile 机制、条件类型表）→ `docs/rate-intake.md`
+- [x] 条件求值参考实现 + 向量 → `calc/conditions.py`、`calc/condition_vectors.yaml`
+- [x] forwarder profile schema + 示例 → `forwarder-profiles/`
+- [ ] **待你提供 2–3 份真实货代 Excel 与 10–20 条真实备注原文**（见 `rate-intake.md` §8）
 - [ ] 首轮合同录入：按发票量排序，先覆盖前 80%
 
 **Phase 3 — 事实层（1 个月+）**

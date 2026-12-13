@@ -94,12 +94,33 @@ Follow `references/extraction-rules.md` exactly. It covers lane keys, weight bre
 currency, dates, and the normalizations that let the contract side and the invoice side
 produce the same key.
 
+**If the source is Excel, read `references/excel-extraction.md` first.** Excel is a grid,
+not a document, and its failure modes are different: a header row off by one maps every
+rate to the wrong lane and the output looks entirely plausible. For a forwarder's own
+template your output is usually a **profile** rather than rows — authored once, reviewed
+once, then applied deterministically to every renewal.
+
 The shape of the output is in `references/draft-row-format.md`.
 
 **One row = one service + one lane + one currency.** A table covering three services goes
 in as three sets of rows. Never one row that "covers several".
 
-## Step 5: Extract Surcharge Terms
+## Step 5: Capture the Remarks as Conditions
+
+The clause that invalidates a rate usually lives in the remarks column, not the rate
+table. "500kgs以上适用", "不含燃油附加费", "以实际订舱价格为准" — extract the rate and drop
+the remark and you have manufactured a confidently wrong rate row.
+
+Every remark becomes a **typed condition** or an explicit `unparsed` marker, per
+`references/conditions.md`. Nothing is dropped and nothing is paraphrased away. One
+condition per clause: a cell reading "500kgs以上，仅限普货，不含燃油" is three conditions.
+
+Two things the reviewer must be told before approving:
+
+- a rate with any `unparsed` condition is **unenforceable** until a human reads that text
+- a rate marked `non_binding` cannot support a dispute, however large the variance
+
+## Step 6: Extract Surcharge Terms
 
 For every surcharge the document mentions, capture the **basis** as well as the rate:
 
@@ -115,7 +136,7 @@ For every surcharge the document mentions, capture the **basis** as well as the 
 basis to "percentage" is the single most expensive error in this domain: it produces a
 figure unrelated to the real charge, in either direction.
 
-## Step 6: Attach Provenance to Every Row
+## Step 7: Attach Provenance to Every Row
 
 Not optional, and not a paraphrase:
 
@@ -130,7 +151,7 @@ Not optional, and not a paraphrase:
 `source_text` is the most useful field in the store. It lets a reviewer check without
 reopening the file, and it is what gets quoted back to a carrier in a dispute.
 
-## Step 7: Self-Check Before Submitting
+## Step 8: Self-Check Before Submitting
 
 Run `references/review-handoff.md`'s pre-checks. Catching these yourself is the
 difference between a reviewer approving rows and a reviewer redoing your work:
@@ -146,7 +167,7 @@ difference between a reviewer approving rows and a reviewer redoing your work:
 - **Low confidence**: rows you are unsure of go at the top of the submission, marked, so
   the reviewer spends attention where it matters.
 
-## Step 8: Submit for Review
+## Step 9: Submit for Review
 
 Produce the submission in the format in `references/review-handoff.md`: a summary, then
 the rows grouped by confidence, then the open questions.
@@ -169,8 +190,11 @@ End by stating plainly what a human must decide. For example:
 | `references/document-types.md` | Classifying the document and what to take from each type |
 | `references/extraction-rules.md` | Lane keys, weight breaks, dates, currency, divisors — the normalizations |
 | `references/draft-row-format.md` | The exact row schema with worked examples |
+| `references/excel-extraction.md` | Excel's grid failure modes, and authoring a forwarder profile |
+| `references/conditions.md` | Turning remarks into typed, evaluable conditions |
 | `references/review-handoff.md` | Pre-checks and the submission format |
 
-The normalization rules in `extraction-rules.md` are mirrored by `calc/lanes.py` in this
-repository, which has test vectors for them. If you find the two disagreeing, the vectors
-are the contract — report the discrepancy rather than following either one.
+Two reference files are mirrored by code in this repository, each with test vectors:
+`extraction-rules.md` by `calc/lanes.py`, and `conditions.md` by `calc/conditions.py`.
+If you find a file and its vectors disagreeing, **the vectors are the contract** — report
+the discrepancy rather than following either one.
