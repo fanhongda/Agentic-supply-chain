@@ -32,10 +32,15 @@ mirrors the flows' integer arithmetic rather than computing in floats.
 Run before proposing changes:
 
 ```bash
-python3 -m pytest calc/ -q
-python3 evals/build.py --check
-python3 tools/sync_skills.py --check
+python -m pytest calc/ -q
+python evals/build.py --check
+python tools/sync_skills.py --check
 ```
+
+Use the workspace virtual environment at `.venv/`, never the system Python. If it does not
+exist yet: `python -m venv .venv`, then install `requirements-dev.txt` into it. Do not run
+a bare `pip install` — on a managed machine it is usually blocked, and modern Python
+refuses it outright with `externally-managed-environment`. Requires Python 3.11 or later.
 
 ## Generated files — do not edit
 

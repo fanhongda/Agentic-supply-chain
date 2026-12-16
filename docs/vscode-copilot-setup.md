@@ -27,14 +27,14 @@ frontmatter + 同目录支持文件。所以本仓库的两个 skill 不需要�
 | VS Code | 装 GitHub Copilot 扩展并已登录 |
 | Agent 模式 | Chat 面板里选择 agent 模式（而非 ask/edit） |
 | Harness | 选 **Copilot** harness。⚠️ **Local harness 已弃用，将于 2027-02 移除**，不要用它 |
-| Python | 3.11+，用于跑规则测试 |
+| Python | **3.11 或更高**，用于跑规则测试。见 §2 —— 要用虚拟环境，别全局装 |
 
 > 组织启用了企业托管设置时，部分 harness 可能被管理员限制。若 harness 选项不全，
 > 找部署这些设置的 IT 团队。
 
 ---
 
-## 2. 拉下来就能用
+## 2. 拉下来，建虚拟环境
 
 ```bash
 git clone https://github.com/fanhongda/Agentic-supply-chain.git
@@ -42,15 +42,59 @@ cd Agentic-supply-chain
 code .
 ```
 
-`.github/skills/` 已在仓库中，**无需安装步骤**。在 VS Code 里打开这个工作区，
-Copilot 就能发现这两个 skill。
+`.github/skills/` 已在仓库中，**skill 本身无需任何安装步骤** —— 在 VS Code 里打开这个
+工作区，Copilot 就能发现它们。
 
-验证：
+但跑规则测试需要 `pytest` 和 `pyyaml`。**用虚拟环境，不要全局 `pip install`：**
+
+- 公司机器通常禁止往系统 Python 里装包
+- 较新的 Python 在系统环境里直接拒绝，报 `externally-managed-environment`（PEP 668）
+- 虚拟环境装在 `.venv/`，已在 `.gitignore` 里，删掉重建没有任何代价
+
+### Windows（PowerShell）
+
+```powershell
+py -3 -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+```
+
+```powershell
+.venv\Scripts\python.exe -m pytest calc/ -q
+.venv\Scripts\python.exe tools/sync_skills.py --check
+```
+
+> **刻意不用 `Activate.ps1`。** 公司机器的 PowerShell 执行策略常常禁止运行脚本，
+> 激活会失败。直接调 `.venv\Scripts\python.exe` 完全绕开这个问题，效果一样。
+>
+> 另外：**Windows 上通常没有 `python3` 这个命令**。本文档其余部分写的 `python3`，
+> 在 Windows 上请换成 `.venv\Scripts\python.exe`，或在激活后的终端里用 `python`。
+
+### macOS / Linux
 
 ```bash
-python3 -m pytest calc/ -q          # 应为 152 passed
-python3 tools/sync_skills.py --check # 应为 15 files ... up to date
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements-dev.txt
 ```
+
+```bash
+.venv/bin/python -m pytest calc/ -q
+.venv/bin/python tools/sync_skills.py --check
+```
+
+### 预期输出
+
+```
+152 passed
+15 files in .github/skills/ are up to date
+```
+
+### 让 VS Code 和 Copilot 用上这个环境
+
+VS Code 的 Python 扩展会自动识别工作区根目录下的 `.venv/`，新开的终端也会用它 ——
+所以 **agent 模式里 Copilot 执行的 `python` 命令会落在这个虚拟环境里**，不会污染系统 Python。
+
+没自动识别的话：命令面板 → `Python: Select Interpreter` → 选 `.venv` 里那个。
+选完**重开终端**。
 
 ---
 
@@ -141,8 +185,10 @@ python3 tools/sync_skills.py --check # 应为 15 files ... up to date
 Copilot agent 模式能执行命令。可以直接让它验证改动：
 
 ```
-改完 calc/ 以后，跑 python3 -m pytest calc/ -q 并把失败的向量贴出来
+改完 calc/ 以后，用 .venv 里的 python 跑 pytest calc/ -q，并把失败的向量贴出来
 ```
+
+（在激活了 `.venv` 的终端里 `python -m pytest calc/ -q` 即可；VS Code 通常已经帮你选好了。）
 
 修改计价规则时，提醒它顺序：**先改向量，再改实现**。这条写在
 `.github/copilot-instructions.md` 里，agent 每次都会读到。
