@@ -48,8 +48,24 @@ CONDITION_TYPES = {
     "all_in":          {"fact": None, "kind": "scope"},
     "excludes_charges": {"fact": None, "kind": "scope"},
     "includes_charges": {"fact": None, "kind": "scope"},
+    # What a 0 in this row means. From real rate cards, where "In case service
+    # out of scope ... we input as 0" is boilerplate: the zero is the absence
+    # of a quote, not a price of nothing.
+    "zero_means":         {"fact": None, "kind": "scope"},
+    # A charge billed at cost, so there is no rate to check it against.
+    "charged_at_actuals": {"fact": None, "kind": "scope"},
+    # A minimum for one named charge type, distinct from the rate card minimum.
+    "minimum_charge_for": {"fact": None, "kind": "scope"},
+    # A named extra that will be billed on top.
+    "additional_charge":  {"fact": None, "kind": "scope"},
     # commercial context: informational only
     "volume_commitment": {"fact": None, "kind": "informational"},
+    "terms_reference":   {"fact": None, "kind": "informational"},
+    "free_time":         {"fact": None, "kind": "informational"},
+    "tax_applies":       {"fact": None, "kind": "informational"},
+    # An explicit "nothing here" -- an "NA" or blank remark cell. Distinct from
+    # unparsed: nothing was lost, so it must not block enforcement.
+    "no_condition":      {"fact": None, "kind": "informational"},
     # the two that affect enforceability rather than applicability
     "non_binding": {"fact": None, "kind": "enforceability"},
     "unparsed":    {"fact": None, "kind": "enforceability"},
@@ -175,30 +191,102 @@ def evaluate_conditions(conditions: list[dict], facts: dict) -> dict:
 def scope_of(conditions: list[dict]) -> dict:
     """What the rate is agreed to cover, which shapes the expected total.
 
-    This is what decides whether a separately billed surcharge is double
-    recovery: an all-in rate that also carries a fuel line on the invoice is
-    being charged twice for the same thing.
+    `includes_charges` and `excludes_charges` may carry an optional `scope`:
+    the billed line the inclusion belongs to. Real rate cards say "OTHC column
+    inclusive of ISPS, VGM admin fee; DTHC column inclusive of destination port
+    charges" -- which line swallows which component is the whole point, because
+    billing a swallowed component separately is double recovery on that line.
     """
     all_in = any(c.get("type") == "all_in" for c in conditions)
     excluded, included = set(), set()
+    by_line: dict[str, set] = {}
     for c in conditions:
-        if c.get("type") == "excludes_charges":
-            excluded.update(c.get("values") or [])
-        elif c.get("type") == "includes_charges":
-            included.update(c.get("values") or [])
+        kind = c.get("type")
+        if kind not in ("excludes_charges", "includes_charges"):
+            continue
+        values = set(c.get("values") or [])
+        (excluded if kind == "excludes_charges" else included).update(values)
+        line = c.get("scope")
+        if line and kind == "includes_charges":
+            by_line.setdefault(line, set()).update(values)
     return {
         "all_in": all_in,
         "excludes_charges": sorted(excluded),
         "includes_charges": sorted(included),
+        "included_by_line": {k: sorted(v) for k, v in sorted(by_line.items())},
     }
 
 
-def charge_is_double_recovery(charge_type: str, conditions: list[dict]) -> str:
-    """Should this separately billed charge already be inside the rate?
+def zero_meaning(conditions: list[dict]) -> str:
+    """What a 0 on this row signifies: out_of_scope, free or included_elsewhere.
 
-    Returns yes, no or unknown. An all-in rate that does not explicitly
-    exclude the charge means billing it again is double recovery.
+    Unstated it is `unknown`, and unknown is never read as free. A zero taken
+    for a price of nothing makes the auditor expect no charge and flag every
+    real one as an overcharge -- thousands of false positives out of one
+    misreading, on a card where "we input as 0" for out-of-scope services is
+    boilerplate.
     """
+    for c in conditions:
+        if c.get("type") == "zero_means":
+            value = c.get("value")
+            if value in ("out_of_scope", "free", "included_elsewhere"):
+                return value
+            raise ConditionError(f"unknown zero_means value: {value!r}")
+    return "unknown"
+
+
+def how_to_verify(charge_type: str, conditions: list[dict],
+                  billed_rate_is_zero: bool = False) -> dict:
+    """How a billed charge can be checked, if at all.
+
+    against_rate     compare against the rate card as usual
+    double_recovery  already inside another line; billing it again is an error
+    no_rate          nothing to compare against -- a clarification, never an
+                     overcharge
+    at_actuals       billed at cost; check supporting invoices, not a rate
+    """
+    scope = scope_of(conditions)
+
+    at_actuals = {v for c in conditions if c.get("type") == "charged_at_actuals"
+                  for v in (c.get("values") or [])}
+    if charge_type in at_actuals:
+        return {"method": "at_actuals",
+                "why": "billed at cost; verify against supporting invoices, not a rate"}
+
+    if charge_type in scope["excludes_charges"]:
+        return {"method": "against_rate",
+                "why": "named as excluded from the rate, so billable separately"}
+
+    for line, values in scope["included_by_line"].items():
+        if charge_type in values:
+            return {"method": "double_recovery",
+                    "why": f"already inside the {line} line"}
+
+    if charge_type in scope["includes_charges"]:
+        return {"method": "double_recovery", "why": "named as included in the rate"}
+
+    if billed_rate_is_zero:
+        meaning = zero_meaning(conditions)
+        if meaning == "out_of_scope":
+            return {"method": "no_rate",
+                    "why": "the 0 on this row means the service was not quoted, "
+                           "not that it is free"}
+        if meaning == "included_elsewhere":
+            return {"method": "double_recovery",
+                    "why": "the 0 on this row means the charge sits in another line"}
+        if meaning == "free":
+            return {"method": "against_rate", "why": "quoted at zero"}
+        return {"method": "no_rate",
+                "why": "a 0 with no stated meaning cannot be read as free"}
+
+    if scope["all_in"]:
+        return {"method": "double_recovery", "why": "the rate is all-in"}
+
+    return {"method": "against_rate", "why": "no scope condition covers this charge"}
+
+
+def charge_is_double_recovery(charge_type: str, conditions: list[dict]) -> str:
+    """The narrow yes/no/unknown question. how_to_verify answers the fuller one."""
     scope = scope_of(conditions)
     if charge_type in scope["excludes_charges"]:
         return "no"

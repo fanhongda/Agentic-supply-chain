@@ -150,6 +150,66 @@ evaluate:
     facts: {chargeable_weight_kg: 300}
     expect: {applicability: applicable, enforceability: enforceable}
 
+  # --- types added after a real 2026 H1 rate card -------------------------
+  # 2,691 remark rows on that card collapsed to about 28 distinct strings, and
+  # to these types. Counterparty names are replaced with placeholders here;
+  # the wording is otherwise the shape found in the wild.
+
+  - name: a blanket terms reference is context, not a gate
+    conditions:
+      - {type: terms_reference, document: "<FORWARDER> standard T&C",
+         source_text: "All rates are Subject to <FORWARDER> T&C"}
+    facts: {chargeable_weight_kg: 500}
+    expect: {applicability: applicable, enforceability: enforceable}
+
+  - name: an NA remark is no condition at all, and must not block enforcement
+    conditions:
+      - {type: no_condition, source_text: "NA"}
+    facts: {}
+    expect: {applicability: applicable, enforceability: enforceable}
+
+  - name: a per-charge minimum does not gate the shipment
+    conditions:
+      - {type: minimum_charge_for, charge_type: destination_storage,
+         value: 2.8, currency: USD,
+         source_text: "Minimum Destination Storage applicable-USD 2.8"}
+    facts: {cbm: 4.0}
+    expect: {applicability: applicable}
+
+  - name: combined free days is context for a demurrage dispute
+    conditions:
+      - {type: free_time, basis: combined,
+         source_text: "Destination Demurrage & Detention Free days are combined"}
+    facts: {}
+    expect: {applicability: applicable, enforceability: enforceable}
+
+  - name: a tax note does not gate applicability
+    conditions:
+      - {type: tax_applies, source_text: "Subject to 18% GST on all except OFR (5% GST)"}
+    facts: {}
+    expect: {applicability: applicable}
+
+  - name: a named extra that will be billed on top
+    conditions:
+      - {type: additional_charge, charge_type: forklift, value: 200, currency: CNY,
+         per: shipment, source_text: "Forklift fee CNY 200 / Shpt"}
+    facts: {}
+    expect: {applicability: applicable}
+
+  - name: at-actuals charges do not gate applicability either
+    conditions:
+      - {type: charged_at_actuals, values: [warehouse, cfs],
+         source_text: "Subject to destination warehouse/cfs charges- at actuals"}
+    facts: {}
+    expect: {applicability: applicable}
+
+  - name: a zero-means note is scope, not a gate
+    conditions:
+      - {type: zero_means, value: out_of_scope,
+         source_text: "In case service out of scope (eg. Pickup/Delivery under 'P' Term), we input as 0."}
+    facts: {}
+    expect: {applicability: applicable}
+
 scope:
   - name: an all-in rate covers fuel unless it says otherwise
     conditions: [{type: all_in, source_text: "全包价，含所有附加费"}]
@@ -198,3 +258,70 @@ errors:
     conditions: [{type: incoterms_allowed}]
     facts: {incoterm: FOB}
     raises: "is missing"
+
+# How a billed charge can be checked, if at all. The zero cases are the ones
+# that matter at scale: a card carrying 1,190 zeros, read as "free", would make
+# the auditor expect nothing and flag every real charge as an overcharge.
+verify:
+  - name: a zero that means out of scope gives no rate to compare against
+    conditions:
+      - {type: zero_means, value: out_of_scope,
+         source_text: "In case service out of scope ... we input as 0."}
+    charge: pickup
+    billed_rate_is_zero: true
+    expect: no_rate
+
+  - name: a zero with no stated meaning is still not free
+    conditions: []
+    charge: pickup
+    billed_rate_is_zero: true
+    expect: no_rate
+
+  - name: a zero that genuinely means free is checked against the rate
+    conditions:
+      - {type: zero_means, value: free, source_text: "No charge for this leg"}
+    charge: pickup
+    billed_rate_is_zero: true
+    expect: against_rate
+
+  - name: a zero meaning the charge sits elsewhere is double recovery
+    conditions:
+      - {type: zero_means, value: included_elsewhere,
+         source_text: "Included in OTHC"}
+    charge: isps
+    billed_rate_is_zero: true
+    expect: double_recovery
+
+  - name: a component inside the OTHC line, billed separately
+    conditions:
+      - {type: includes_charges, scope: OTHC, values: [isps, vgm_admin],
+         source_text: "OTHC & DTHC columns inclusive of these 'per container' charges. Origin local charges: ISPS, VGM Admin fee"}
+    charge: isps
+    expect: double_recovery
+
+  - name: the same component on the other line is still double recovery
+    conditions:
+      - {type: includes_charges, scope: DTHC, values: [destination_port_charges],
+         source_text: "Destination local charges : Destination Port charges, Container Maintenance Fee"}
+    charge: destination_port_charges
+    expect: double_recovery
+
+  - name: a charge no scope condition covers is checked normally
+    conditions:
+      - {type: includes_charges, scope: OTHC, values: [isps]}
+    charge: ocean_freight
+    expect: against_rate
+
+  - name: an at-actuals charge cannot be checked against a rate
+    conditions:
+      - {type: charged_at_actuals, values: [warehouse, cfs],
+         source_text: "destination warehouse/cfs charges- at actuals"}
+    charge: warehouse
+    expect: at_actuals
+
+  - name: an excluded charge is billable separately and checked normally
+    conditions:
+      - {type: excludes_charges, values: [customs_inspection],
+         source_text: "CUSTOM INSPECTION EXLUDED"}
+    charge: customs_inspection
+    expect: against_rate

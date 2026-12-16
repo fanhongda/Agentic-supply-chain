@@ -47,9 +47,25 @@ billing period rather than shipment date. Every row you create carries
 
 ---
 
-## Step 1: Identify the Document
+## Step 1: Identify the Document, and Check It Is New
 
-Read `references/document-types.md` and classify before extracting anything. What you
+**First, check whether this document has already been extracted.** Re-extracting the same
+file silently duplicates every row, and duplicate rows with overlapping validity are
+exactly what makes an invoice unresolvable later.
+
+```bash
+python tools/rate_inventory.py seen <path to the document>
+```
+
+The check is on the file's content hash, so a renamed copy is still recognised and an
+edited file is correctly treated as new.
+
+| Result | What to do |
+|---|---|
+| `ALREADY EXTRACTED` | **Stop and say so.** Do not extract again. If the user believes this is a renewal, the validity period will differ — ask them to confirm which, because a renewal is new rows plus a supersede, not a re-run |
+| `NOT SEEN` | Carry on |
+
+Then read `references/document-types.md` and classify before extracting anything. What you
 extract, and the `precedence` you assign, both depend on the answer.
 
 | Document | Contains rates? | precedence |
@@ -158,6 +174,14 @@ difference between a reviewer approving rows and a reviewer redoing your work:
 
 - **Overlap**: no two rows share `(carrier, entity, service, lane_key, break/container)`
   with overlapping effective dates. Overlaps are what make an invoice unresolvable later.
+  Check your new rows **against what is already there**, not only against each other:
+
+  ```bash
+  python tools/rate_inventory.py conflicts
+  ```
+
+  A non-zero exit means overlapping rows exist. The fix is to supersede the older row —
+  set its `effective_to` to the day before the newer one starts — not to drop either.
 - **Ladder sanity**: weight-break rates normally decrease as weight rises. An increase is
   possible but unusual — flag it rather than silently passing it on.
 - **Arithmetic**: where the document shows a worked example, reproduce it. A mismatch
@@ -169,8 +193,21 @@ difference between a reviewer approving rows and a reviewer redoing your work:
 
 ## Step 9: Submit for Review
 
-Produce the submission in the format in `references/review-handoff.md`: a summary, then
-the rows grouped by confidence, then the open questions.
+Write the rows to **`rate-drafts/<forwarder>-<document>.yaml`** in the schema from
+`references/draft-row-format.md`, as a mapping with a `rows:` list. That file is what
+`tools/rate_inventory.py` reads, so without it nothing can later answer "do we already
+have this lane". `rate-drafts/` is gitignored — extracted rates are commercial data and
+do not belong in git.
+
+Then produce the submission for the human in the format in
+`references/review-handoff.md`: a summary, then the rows grouped by confidence, then the
+open questions.
+
+To see what is now covered:
+
+```bash
+python tools/rate_inventory.py list
+```
 
 End by stating plainly what a human must decide. For example:
 
