@@ -115,6 +115,8 @@ to a rate row and do not pick the nearest existing id.
 | `missing_divisor` / `missing_increment` / `missing_aggregation` | Contract parameter not stated |
 | `open_ended_validity` | No end date stated; needs an agreed one |
 | `figure_unreadable` | A number that could not be read confidently |
+| `zero_ambiguous` | A rate of 0 that could mean "free", "included elsewhere" or "not offered". These are different: priced at zero makes the auditor expect no charge, while "not offered" means this lane has no rate at all and an invoice for it should escalate |
+| `negative_figure` | A negative rate. Usually a credit column read as a rate, a minus sign from a footnote marker, or a rebate belonging on its own line. The calculation layer refuses to compute with it (`RateDataError`), so it must be resolved before the row is approved |
 | `ladder_anomaly` | A break rate rises with weight |
 | `overlap_suspected` | May overlap an existing row's validity |
 | `example_mismatch` | The document's own worked example does not reproduce |

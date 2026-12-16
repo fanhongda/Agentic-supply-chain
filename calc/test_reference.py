@@ -107,3 +107,39 @@ def test_percent_basis_and_per_teu_disagree_on_the_same_shipment():
     per_teu = r.expected_surcharge("per_teu", 120.00, teu=4)["expected_amount"]
     as_pct = r.expected_surcharge("percent", 15.0, base_amount=4800.00)["expected_amount"]
     assert per_teu == 480.00 and as_pct == 720.00
+
+
+@pytest.mark.parametrize("v", VECTORS["refusals"], ids=ids("refusals"))
+def test_refusals(v):
+    """Figures a human must see before anything is computed from them."""
+    kind = v["kind"]
+
+    if kind == "freight_ok":
+        out = r.expected_freight(v["billed_kg"], [r.Break(**b) for b in v["breaks"]])
+        assert out["expected_amount"] == pytest.approx(v["expect"]), v["name"]
+        return
+
+    with pytest.raises(r.RateDataError) as exc:
+        if kind == "freight":
+            r.expected_freight(v["billed_kg"], [r.Break(**b) for b in v["breaks"]],
+                               v.get("minimum_charge", 0.0))
+        elif kind == "surcharge":
+            r.expected_surcharge(v["basis"], v["rate"], **v["measures"])
+        elif kind == "weight":
+            r.billed_weight([r.Piece(**p) for p in v["pieces"]],
+                            v["divisor"], v["increment_kg"])
+        else:
+            raise AssertionError(f"unknown refusal kind: {kind}")
+    assert v["raises"] in str(exc.value), f"{v['name']}: {exc.value}"
+
+
+def test_a_refusal_is_distinguishable_from_a_programming_error():
+    """The auditor turns RateDataError into a clarification, so it must not be
+    confused with a generic ValueError from a bad call."""
+    assert issubclass(r.RateDataError, ValueError)
+    with pytest.raises(r.RateDataError):
+        r.expected_surcharge("per_teu", -1.0, teu=1)
+    # A missing measure is a different failure and stays a plain ValueError.
+    with pytest.raises(ValueError) as exc:
+        r.expected_surcharge("per_teu", 1.0)
+    assert not isinstance(exc.value, r.RateDataError)

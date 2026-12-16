@@ -56,6 +56,29 @@ def to_bp(percent: float) -> int:
     return int(round(percent * 100))
 
 
+class RateDataError(ValueError):
+    """A rate figure that must not be computed with until a human has seen it."""
+
+
+def require_non_negative(value: float, what: str) -> float:
+    """Refuse to compute on a negative input, and say why.
+
+    Negative rates do turn up in real rate cards -- a minus sign picked up from
+    a footnote marker, a credit column read as a rate, or a genuine rebate that
+    belongs on its own line. None of those should be quietly multiplied out.
+    Raising here turns the figure into a clarification on the report instead of
+    either a crash or a negative expectation nobody checked.
+    """
+    if value < 0:
+        raise RateDataError(
+            f"negative {what}: {value}. Report this for a human to resolve rather "
+            "than deriving an expected amount from it: on a rate card a negative "
+            "figure is usually a credit column read as a rate, a minus sign picked "
+            "up from a footnote marker, or a rebate that belongs on its own line."
+        )
+    return value
+
+
 # --- CalcBilledWeight ----------------------------------------------------------
 
 @dataclass(frozen=True)
@@ -94,6 +117,12 @@ def billed_weight(
     inc_g = to_milli(increment_kg)
     if inc_g <= 0:
         raise ValueError("increment must be positive")
+    if divisor <= 0:
+        raise ValueError("divisor must be positive")
+    for p in pieces:
+        require_non_negative(p.actual_kg, "actual weight")
+        for dim, label in ((p.l_cm, "length"), (p.w_cm, "width"), (p.h_cm, "height")):
+            require_non_negative(dim, f"{label} in cm")
 
     per_piece = []
     for p in pieces:
@@ -147,6 +176,11 @@ def expected_freight(
     """
     if not breaks:
         raise ValueError("at least one break is required")
+    require_non_negative(billed_kg, "billed weight")
+    require_non_negative(minimum_charge, "minimum charge")
+    for b in breaks:
+        require_non_negative(b.rate_per_kg, f"rate at the {b.min_kg} kg break")
+        require_non_negative(b.min_kg, "weight break")
     billed_g = to_milli(billed_kg)
     ladder = sorted(breaks, key=lambda b: b.min_kg)
 
@@ -206,6 +240,7 @@ def expected_surcharge(basis: str, rate: float, **measures) -> dict:
         raise ValueError("basis_required")
     if basis not in BASES:
         raise ValueError(f"unknown_basis: {basis}")
+    require_non_negative(rate, f"{basis} rate")
 
     def need(name: str):
         v = measures.get(name)

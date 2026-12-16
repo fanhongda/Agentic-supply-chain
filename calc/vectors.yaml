@@ -217,6 +217,62 @@ surcharge_errors:
     measures: {}
     raises: missing_measure
 
+# Figures that must be refused rather than computed with. Found on a real
+# 2026 H1 rate card that carried three negative ocean freight rates
+# (20GP -60, 40GP/40HC -120). Before this, expected_freight crashed with an
+# internal message about ceilings while expected_surcharge quietly returned a
+# negative expected amount -- two different wrong answers to the same input.
+refusals:
+  - name: a negative freight rate is refused, not multiplied out
+    kind: freight
+    billed_kg: 1000.0
+    breaks: [{min_kg: 0, rate_per_kg: -60.0}]
+    raises: "negative rate at the 0 kg break"
+
+  - name: a negative BAF is refused on the per-TEU basis too
+    kind: surcharge
+    basis: per_teu
+    rate: -120.0
+    measures: {teu: 2}
+    raises: "negative per_teu rate"
+
+  - name: a negative percentage surcharge is refused
+    kind: surcharge
+    basis: percent
+    rate: -15.0
+    measures: {base_amount: 4800.00}
+    raises: "negative percent rate"
+
+  - name: a negative minimum charge is refused
+    kind: freight
+    billed_kg: 10.0
+    breaks: [{min_kg: 0, rate_per_kg: 2.80}]
+    minimum_charge: -25.0
+    raises: "negative minimum charge"
+
+  - name: a negative actual weight is refused
+    kind: weight
+    pieces: [{actual_kg: -5.0, l_cm: 10, w_cm: 10, h_cm: 10}]
+    divisor: 6000
+    increment_kg: 0.5
+    raises: "negative actual weight"
+
+  - name: a negative dimension is refused
+    kind: weight
+    pieces: [{actual_kg: 5.0, l_cm: 10, w_cm: -10, h_cm: 10}]
+    divisor: 6000
+    increment_kg: 0.5
+    raises: "negative width in cm"
+
+  # Zero is legitimate and must NOT be refused: a free leg is a real thing, and
+  # conflating it with "not applicable" is a separate question the extractor
+  # raises rather than something arithmetic should decide.
+  - name: a zero rate is computed, not refused
+    kind: freight_ok
+    billed_kg: 100.0
+    breaks: [{min_kg: 0, rate_per_kg: 0.0}]
+    expect: 0.0
+
 compare_amount:
   - name: exact match
     billed: 480.00
