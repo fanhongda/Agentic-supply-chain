@@ -8,7 +8,7 @@ import yaml
 
 import resolution as R
 
-V = yaml.safe_load((pathlib.Path(__file__).parent / "resolution_vectors.yaml").read_text())
+V = yaml.safe_load((pathlib.Path(__file__).parent / "resolution_vectors.yaml").read_text(encoding="utf-8"))
 ROWS = [R.RateRow(**r) for r in V["rows"]]
 CARRIER_ALIASES = V["aliases"]["carrier"]
 ENTITY_ALIASES = V["aliases"]["entity"]

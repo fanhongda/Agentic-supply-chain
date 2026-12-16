@@ -11,16 +11,25 @@ jobs:
     # agent flows inside the Copilot Studio tenant and cannot be executed here,
     # so this job checks the reference implementation against the shared
     # vectors that both implementations must satisfy.
-    runs-on: ubuntu-latest
+    #
+    # Windows is in the matrix deliberately: the team works on Windows, and a
+    # Linux-only CI let a cp1252 decoding bug reach them. 3.11 is the floor
+    # (evals/archive_baseline.py uses datetime.UTC).
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.11", "3.13"]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.13"   # floor is 3.11; see requirements-dev.txt
+          python-version: ${{ matrix.python-version }}
       - run: pip install -r requirements-dev.txt
       - name: Pricing rules (shared vectors vs reference implementation)
-        run: python3 -m pytest calc/ -q
+        run: python -m pytest calc/ -q
       - name: Eval cases are current with the corpus
-        run: python3 evals/build.py --check
+        run: python evals/build.py --check
       - name: Copilot skill mirror is current with skills/
-        run: python3 tools/sync_skills.py --check
+        run: python tools/sync_skills.py --check

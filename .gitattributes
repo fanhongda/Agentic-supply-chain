@@ -1,0 +1,14 @@
+# Check every text file out with LF on all platforms.
+#
+# tools/sync_skills.py and evals/build.py compare generated files against what
+# is on disk, byte for byte. With git's default Windows behaviour those files
+# check out as CRLF while the generators write LF, so both --check commands
+# would fail on a Windows machine and pass on Linux. Normalizing here is what
+# keeps a cross-platform team honest.
+* text=auto eol=lf
+
+# Binary files git should never touch.
+*.png binary
+*.jpg binary
+*.xlsx binary
+*.zip binary
