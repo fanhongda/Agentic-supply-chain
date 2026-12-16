@@ -28,7 +28,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: pip install -r requirements-dev.txt
       - name: Pricing rules (shared vectors vs reference implementation)
-        run: python -m pytest calc/ -q
+        run: python -m pytest calc/ tools/ -q
       - name: Eval cases are current with the corpus
         run: python evals/build.py --check
       - name: Copilot skill mirror is current with skills/

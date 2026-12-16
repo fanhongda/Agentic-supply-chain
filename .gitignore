@@ -4,3 +4,6 @@ __pycache__/
 .pytest_cache/
 .venv/
 venv/
+
+# Extracted rate drafts are commercial data and never belong in git.
+rate-drafts/

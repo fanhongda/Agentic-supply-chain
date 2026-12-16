@@ -165,6 +165,37 @@ profile 评审通过后，续签文件的行只需抽样核对 + 自动对账（
 
 ---
 
+## 7b. 怎么知道某条航线抽过没有
+
+三个不同的问题，不要混：
+
+| 问题 | 靠什么回答 |
+|---|---|
+| 这份**文件**抽过没有？ | `source_document_hash`。按内容哈希比对，改名不影响，改内容就算新文件 |
+| 这条**航线**现在有没有有效费率？ | 就是定位查询本身。**能定位到 = 已覆盖**，所以不需要第二套「覆盖率」定义 |
+| 新文件是**续签、修订还是重复**？ | 比对 (承运商+实体+服务+航线+币种+优先级) 与生效期是否重叠。重叠 = 数据错误；首尾相接 = 正常续签 |
+
+生产环境里这三个问题由 Dataverse 回答。**试验阶段没有库**，所以用
+`tools/rate_inventory.py` 在本地回答同样的问题，它的「已覆盖」直接委托给
+`calc/resolution.py`，保证和生产用的是同一个定义：
+
+```bash
+python tools/rate_inventory.py seen <文件>        # 这份文件抽过没有
+python tools/rate_inventory.py list               # 已经抽到了哪些航线
+python tools/rate_inventory.py conflicts          # 有效期重叠（会让发票无法定位）
+python tools/rate_inventory.py covers --carrier acme --entity acme_hk \
+    --service FCL --lane CNSHA-NLRTM --date 2026-11-05
+```
+
+它读 `rate-drafts/` 下的抽取结果。**这个目录是 gitignore 的** ——
+抽出来的费率是商业数据，不进 git。真实文件放仓库外时用 `--dir` 指过去。
+
+> `conflicts` 返回非零退出码。有效期重叠是日后发票无法定位的根源，而定位**拒绝自行
+> 裁决**，所以在抽取阶段就挡掉比到核对阶段再升级便宜得多。正确修法是把旧行的
+> `effective_to` 设成新行生效日的前一天，而不是删掉任何一条。
+
+---
+
 ## 8. 需要你提供的
 
 | 项 | 用途 | 没有它的后果 |
