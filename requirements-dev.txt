@@ -1,0 +1,11 @@
+# Development dependencies. The repository's own code uses only the standard
+# library; these are for running the rule vectors and the generators.
+#
+#   python -m venv .venv
+#   .venv/bin/python -m pip install -r requirements-dev.txt     # macOS / Linux
+#   .venv\Scripts\python.exe -m pip install -r requirements-dev.txt   # Windows
+#
+# Requires Python 3.11 or later (evals/archive_baseline.py uses datetime.UTC).
+
+pytest>=8
+pyyaml>=6
