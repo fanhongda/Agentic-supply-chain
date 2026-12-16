@@ -90,7 +90,58 @@ An all-in rate that also carries a fuel line on the invoice is being charged twi
 same thing. `calc/conditions.py:charge_is_double_recovery` answers yes, no or unknown, and
 `unknown` is a real answer — silence plus no all-in clause means ask.
 
-### Commercial context — `volume_commitment`
+### Scope, continued — the ones a real rate card needed
+
+These came out of a real forwarder card whose 2,691 remark rows collapsed to about
+28 distinct strings. They are boilerplate, which means they are worth typing: each one
+covers hundreds of rows.
+
+| Type | Fields | Typical remark |
+|---|---|---|
+| `zero_means` | `value`: `out_of_scope` / `free` / `included_elsewhere` | "In case service out of scope (eg. Pickup/Delivery under 'P' Term), we input as 0." |
+| `charged_at_actuals` | `values` | "Subject to destination warehouse/cfs charges — at actuals" |
+| `minimum_charge_for` | `charge_type`, `value`, `currency` | "Minimum Destination Storage applicable-USD 2.8" |
+| `additional_charge` | `charge_type`, `value`, `currency`, `per` | "Forklift fee CNY 200 / Shpt" |
+
+**`zero_means` is the most valuable type in this list.** A rate card full of zeros is
+ambiguous in a way that costs money in both directions, and the card usually says which
+it means somewhere in the remarks:
+
+- `out_of_scope` — the service was not quoted. There is **no rate to compare against**, so
+  a charge for it is a clarification, never an overcharge. Reading these zeros as "free"
+  on a card with a thousand of them manufactures a thousand false positives.
+- `free` — genuinely priced at nothing. A charge for it really is an overcharge.
+- `included_elsewhere` — it sits inside another line. Billing it again is double recovery.
+
+**`includes_charges` and `excludes_charges` take an optional `scope`**: the billed line the
+inclusion belongs to. Cards say "OTHC column inclusive of ISPS, VGM admin fee; DTHC column
+inclusive of destination port charges" — which line swallows which component is the point,
+because billing a swallowed component separately is double recovery *on that line*.
+
+```yaml
+- type: includes_charges
+  scope: OTHC
+  values: [isps, vgm_admin]
+  source_text: "OTHC & DTHC columns inclusive of these 'per container' charges. Origin local charges: ISPS, VGM Admin fee"
+```
+
+### Commercial context — `volume_commitment`, `terms_reference`, `free_time`, `tax_applies`
+
+Informational: they do not gate this shipment, but they belong on the record.
+
+| Type | Typical remark | Why keep it |
+|---|---|---|
+| `volume_commitment` | "基于月均20票，低于此量承运商保留调价权" | What a renegotiation turns on |
+| `terms_reference` | "All rates are Subject to <forwarder> T&C" | The terms live in a document we have not ingested. Boilerplate — on the card above it was on 996 rows — so it must **not** block enforcement on its own, or a third of the card becomes undisputable for no reason |
+| `free_time` | "Destination Demurrage & Detention Free days are combined" | Decides how a demurrage charge is checked |
+| `tax_applies` | "Subject to 18% GST on all except OFR (5% GST)" | Tax lines are checked differently from freight lines |
+
+### No condition at all — `no_condition`
+
+A remark cell reading `NA`, `-`, or blank. **Not `unparsed`**: nothing was lost, so it must
+not block enforcement. Only use it when the cell is genuinely empty of meaning.
+
+
 
 "基于月均20票，低于此量承运商保留调价权". Informational: it does not gate this shipment,
 but it belongs on the record because it is what a renegotiation turns on.

@@ -92,3 +92,32 @@ def test_unparsed_remark_keeps_its_text_for_a_human():
     out = C.evaluate_conditions([{"type": "unparsed", "source_text": text}], {})
     assert out["enforceability"] == "not_enforceable"
     assert out["enforceability_blockers"][0]["source_text"] == text
+
+
+@pytest.mark.parametrize("v", V["verify"], ids=ids("verify"))
+def test_how_to_verify(v):
+    out = C.how_to_verify(v["charge"], v["conditions"],
+                          billed_rate_is_zero=v.get("billed_rate_is_zero", False))
+    assert out["method"] == v["expect"], f"{v['name']}: {out}"
+    assert out["why"], "every verdict explains itself; the report quotes it"
+
+
+def test_an_unknown_zero_is_never_read_as_free():
+    """The expensive one. A card with 1,190 zeros read as free would have the
+    auditor expect nothing and call every real charge an overcharge."""
+    assert C.zero_meaning([]) == "unknown"
+    assert C.how_to_verify("x", [], billed_rate_is_zero=True)["method"] == "no_rate"
+
+
+def test_zero_means_rejects_an_unknown_value():
+    with pytest.raises(C.ConditionError):
+        C.zero_meaning([{"type": "zero_means", "value": "probably_free"}])
+
+
+def test_scope_tracks_which_line_swallowed_which_component():
+    conds = [
+        {"type": "includes_charges", "scope": "OTHC", "values": ["isps"]},
+        {"type": "includes_charges", "scope": "DTHC", "values": ["cmf"]},
+    ]
+    assert C.scope_of(conds)["included_by_line"] == {"DTHC": ["cmf"], "OTHC": ["isps"]}
+    assert "already inside the OTHC line" in C.how_to_verify("isps", conds)["why"]
