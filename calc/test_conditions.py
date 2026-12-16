@@ -1,4 +1,11 @@
-"""Drive the condition vectors against the reference implementation."""
+"""Drive the condition vectors against the reference implementation.
+
+Note the explicit encoding on read_text. Without it Python uses the platform
+default, which on Windows is cp1252, and these vectors carry the Chinese remark
+text they were written from -- so the suite fails to collect on a Windows
+machine while passing on Linux. Every file read in this repository names its
+encoding for that reason.
+"""
 from __future__ import annotations
 
 import pathlib
@@ -8,7 +15,7 @@ import yaml
 
 import conditions as C
 
-V = yaml.safe_load((pathlib.Path(__file__).parent / "condition_vectors.yaml").read_text())
+V = yaml.safe_load((pathlib.Path(__file__).parent / "condition_vectors.yaml").read_text(encoding="utf-8"))
 
 
 def ids(group):

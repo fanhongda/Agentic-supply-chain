@@ -12,7 +12,7 @@ import yaml
 
 import reference as r
 
-VECTORS = yaml.safe_load((pathlib.Path(__file__).parent / "vectors.yaml").read_text())
+VECTORS = yaml.safe_load((pathlib.Path(__file__).parent / "vectors.yaml").read_text(encoding="utf-8"))
 
 
 def ids(group: str):

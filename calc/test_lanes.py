@@ -8,7 +8,7 @@ import yaml
 
 import lanes as L
 
-V = yaml.safe_load((pathlib.Path(__file__).parent / "lane_vectors.yaml").read_text())
+V = yaml.safe_load((pathlib.Path(__file__).parent / "lane_vectors.yaml").read_text(encoding="utf-8"))
 
 
 @pytest.mark.parametrize("v", V["normalize"], ids=[v["name"] for v in V["normalize"]])
