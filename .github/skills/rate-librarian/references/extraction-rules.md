@@ -85,9 +85,15 @@ Three contract parameters the auditor **cannot default**:
 | `increment_kg` | 0.5 air | Express increments vary by carrier and weight band. Do not assume 0.5 |
 | `aggregation` | `per_piece` or `shipment_total` | `per_piece` sums the greater of actual and volumetric for each piece; `shipment_total` compares the totals once. The two differ by 10% or more on mixed shipments |
 
-If the document is silent on any of these, leave it null and flag it. A null stops an
-invoice with a clear question. A guessed value prices every shipment on that contract
-wrongly, quietly.
+If the document is silent on any of these, leave it null and flag it. **Still flag it even
+for air** — do not fill in 6000 yourself. Whether a missing value can fall back to industry
+convention is a decision for `config/contract-defaults.yaml` and the reviewer, not for the
+extraction: the row has to record that the contract was silent, so the report can say the
+figure came from convention rather than from the annex.
+
+For general air freight those defaults exist, so the flag will not block approval. For
+**express they do not**, because divisors there are carrier-specific. A guessed value
+prices every shipment on that contract wrongly, quietly.
 
 ---
 

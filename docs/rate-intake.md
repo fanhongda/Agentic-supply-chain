@@ -165,6 +165,94 @@ profile 评审通过后，续签文件的行只需抽样核对 + 自动对账（
 
 ---
 
+## 6b. 怎么审核（`tools/review_rates.py`）
+
+skill 刻意不批准自己抽的行，所以必须有另一侧的闸门。生产环境在 Dataverse，
+试验阶段用这个工具，**同样强制 maker-checker**。
+
+### 关键认识：审核不是逐行决定
+
+7,708 行不等于 7,708 个决定。它是**几十个决定，每个解锁几百行** ——
+「AIR 用什么体积除数」一个答案就放行 214 条航线。所以入口是按**决定**排序的，
+不是按行：
+
+```bash
+python tools/review_rates.py status      # 各状态多少行
+python tools/review_rates.py decisions   # 待决事项，按解锁行数排序  ← 从这里开始
+```
+
+`decisions` 的输出形如：
+
+```
+    40 rows   missing_divisor
+              dgf / AIR — chargeable weight cannot be derived
+    18 rows   lane_unmapped
+              dgf / FCL — no lane key, so no invoice can resolve to this row
+              e.g. POL: SHA / SGH / SHK
+   265 rows   carry no blocking flag and can be approved as a batch
+```
+
+### 批准
+
+```bash
+# 先看不写（不加 --yes 永远只是预演）
+python tools/review_rates.py approve --reviewer <你的名字> --clean
+
+# 确认后写入
+python tools/review_rates.py approve --reviewer <你的名字> --clean --yes
+```
+
+可用 `--service` / `--carrier` / `--file` / `--flag` 缩小范围。
+拒绝用 `reject`，**必须给 `--reason`** —— 它要回流给抽取环节改进提示。
+
+### 合同没写的参数：第三层优先级
+
+`SKILL.md` 定的优先级是 **合同/报价 > 承运商通告 > 本 skill 默认值**。第三层一直写在文档里，
+但原先没实现，所以 `missing_divisor` 这类标记一律阻断——即便答案是业内通用标准。
+
+现在由 `config/contract-defaults.yaml` 兜底：
+
+| 服务 | 参数 | 默认值 | 置信度 |
+|---|---|---|---|
+| AIR | divisor | **6000** | 高（IATA 标准） |
+| AIR | increment_kg | 0.5 | 高 |
+| AIR | aggregation | shipment_total | **中** — 混装密度差异大时按件 vs 按票可差 10%+，建议向承运商确认一次 |
+| LCL | wm_tonne_per_cbm | 1000 | 高（1 revenue ton = 1 CBM 或 1000 kg 取大） |
+
+两条约束：
+
+1. **合同写了的永远优先。** 默认值只填空缺，不覆盖任何已声明的值。
+2. **快递绝不默认。** 除数按承运商而异（DHL/FedEx/UPS 是 5000，顺丰多数产品 6000）。
+   默认成其中一个就会给另一个错价，而且**更大的除数会低估计费重量**——
+   于是系统期望值低于承运商正确计收的金额，**凭空判出一笔不存在的超收**。
+   这正是 c04 用例的错误，被批量复制。
+
+**用了默认值的地方必须在报告里显示为默认值**，不能和合同值长得一样。
+拿去跟承运商争时，「合同第 7 页写着 6000」和「业内惯例是 6000」是两个强度完全不同的立场。
+
+改默认值直接编辑 `config/contract-defaults.yaml`。
+
+### 三道闸门，都是强制的，不是文档建议
+
+| 闸门 | 行为 |
+|---|---|
+| **录入人 ≠ 审核人** | 审核人与 `submitted_by` 相同直接拒绝。大小写和空格不影响判定 |
+| **阻断标记不可批准** | 带 `missing_divisor`、`lane_unmapped`、`zero_ambiguous` 等标记的行拒绝批准。要强行通过必须 `--override-flag <单个标记> --reason <理由>`，而且**一次只能覆盖一个** —— 覆盖一个标记不能顺带放行另一个没人看过的 |
+| **不加 `--yes` 不写盘** | 批准是会影响付款的动作，默认只预演 |
+
+`ladder_anomaly` 与 `unparsed_remark` 是**提示性**的，不阻断批准 ——
+但 `unparsed_remark` 仍会让该费率不可主张超收，直到有人读过那段备注。
+
+### 现实的妥协
+
+设计原文写的是「不允许整份附件一键通过」。面对 7,708 行，纯逐行审核不可行。
+实际做法是：**带标记的行逐个处理，干净的行成批批准**。
+
+这是妥协，不装作不是。它守住的是真正重要的部分 ——
+**没有任何带阻断标记的行能在无人具名、无理由的情况下进入可用状态**。
+
+---
+
 ## 7b. 怎么知道某条航线抽过没有
 
 三个不同的问题，不要混：

@@ -182,11 +182,31 @@ def main() -> int:
 
     if args.check:
         if stale or changed:
-            for p in changed:
+            # The likeliest cause on a Windows clone made before .gitattributes
+            # landed: the file on disk has CRLF, the generator writes LF, and
+            # git status stays clean because git compares normalized content.
+            # Saying so beats letting someone hunt for a content difference
+            # that is not there.
+            eol_only = [p for p in changed
+                        if p.exists()
+                        and p.read_bytes().replace(b"\r\n", b"\n") == files[p]]
+            real = [p for p in changed if p not in eol_only]
+
+            for p in real:
                 print(f"out of date: {p.relative_to(ROOT)}", file=sys.stderr)
             for p in stale:
                 print(f"stale: {p.relative_to(ROOT)}", file=sys.stderr)
-            print("\nrun: python3 tools/sync_skills.py", file=sys.stderr)
+            if eol_only:
+                print(f"{len(eol_only)} file(s) differ ONLY in line endings "
+                      f"(CRLF on disk, LF expected), e.g. "
+                      f"{eol_only[0].relative_to(ROOT)}", file=sys.stderr)
+                print("That is a checkout made before .gitattributes was added. "
+                      "git status stays clean because git compares normalized "
+                      "content. Renormalize the working tree:", file=sys.stderr)
+                print("    git rm --cached -r . && git reset --hard",
+                      file=sys.stderr)
+            if real or stale:
+                print("\nrun: python3 tools/sync_skills.py", file=sys.stderr)
             return 1
         print(f"{len(files)} files in .github/skills/ are up to date")
         return 0

@@ -61,10 +61,29 @@ State plainly what is blocked on a human, and do not soften it:
 
 ---
 
+## How the reviewer acts on your submission
+
+They use `tools/review_rates.py`, which enforces the gate rather than trusting it:
+
+```bash
+python tools/review_rates.py decisions                              # what to decide, by impact
+python tools/review_rates.py approve --reviewer <them> --clean --yes
+```
+
+It refuses to approve rows whose `submitted_by` matches the reviewer, and refuses any row
+carrying a blocking flag unless they name that one flag and give a reason. So your flags
+are not advisory notes to be skimmed — each one is a decision somebody has to make by
+hand, and a wrong flag costs them real time. Flag what genuinely needs a decision, and
+nothing else.
+
+Ordering your submission by decision rather than by row helps them directly: the tool
+groups by flag and shows how many rows each decision releases.
+
 ## What you must never do
 
 1. **Never approve.** Not even a row you are certain of. The whole control is that two
-   different parties look at the figure.
+   different parties look at the figure. You cannot approve even if you try — the tool
+   checks `submitted_by` — but the rule stands on its own.
 2. **Never submit a guessed value.** A null plus a flag stops one invoice with a clear
    question. A guess misprices every shipment on that contract, silently, until someone
    happens to notice.
