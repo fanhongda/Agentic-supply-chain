@@ -28,7 +28,11 @@ def test_air_takes_the_iata_divisor_when_the_contract_is_silent():
 
 def test_air_rounding_and_aggregation_are_defaulted_too():
     assert D.resolve_parameter("AIR", "increment_kg")["value"] == 0.5
-    assert D.resolve_parameter("AIR", "aggregation")["value"] == "shipment_total"
+    # per_piece, not shipment_total: multi-piece and palletised air shipments
+    # are rated piece by piece and summed. per_piece is always the greater of
+    # the two, so this default risks missing a real overcharge rather than
+    # inventing one -- the safer failure for a tool people have to trust.
+    assert D.resolve_parameter("AIR", "aggregation")["value"] == "per_piece"
 
 
 def test_aggregation_is_marked_lower_confidence_than_the_divisor():

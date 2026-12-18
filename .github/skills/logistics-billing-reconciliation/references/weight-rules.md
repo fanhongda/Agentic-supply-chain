@@ -86,8 +86,24 @@ result by 10% or more, so confirm which one the contract uses.
 
 Convention A yields a weight greater than or equal to convention B, never less.
 
+**Compute both and compare before choosing.** On a uniform shipment the two are
+identical and the convention does not matter; they diverge only on mixed density — a
+heavy piece beside a light bulky one — where the gap can exceed 50%. So the check is
+cheap and only speaks up when it has something to say.
+
 If the contract is silent and the two conventions disagree on this shipment, report the
 difference as ❓ with both figures — do not pick one and call the invoice wrong.
+
+The direction is not neutral, which is why the choice cannot be made casually:
+
+| Convention used | Expectation | Failure mode |
+|---|---|---|
+| `per_piece` (the greater) | too high | **misses** a real overcharge |
+| `shipment_total` | too low | **invents** an overcharge that is not there |
+
+Where no contract states it, `config/contract-defaults.yaml` supplies `per_piece` for
+air — missing is the safer failure for a tool people have to trust — and the divergence
+check above is what keeps that default from quietly costing money.
 
 ---
 

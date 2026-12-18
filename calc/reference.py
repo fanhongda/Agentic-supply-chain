@@ -155,6 +155,42 @@ def billed_weight(
     }
 
 
+def compare_aggregations(pieces: list[Piece], divisor: int,
+                         increment_kg: float, tolerance_kg: float = 0.01) -> dict:
+    """Both aggregation conventions, and whether they disagree on this shipment.
+
+    `per_piece` is always >= `shipment_total`, because summing the greater of
+    each pair is never less than the greater of the two sums. So the choice is
+    not neutral: defaulting to per_piece overstates the expectation and MISSES
+    real overcharges, while defaulting to shipment_total understates it and
+    INVENTS them.
+
+    On a uniform shipment the two are identical and nothing needs deciding. They
+    only diverge on mixed density -- a heavy piece beside a light bulky one --
+    and there the gap can be 50% or more. So the useful behaviour is not to pick
+    one, it is to pick the contract's convention where there is one and raise a
+    clarification where the two disagree materially and the contract is silent.
+    This is what references/weight-rules.md section 3 asks for.
+    """
+    per_piece = billed_weight(pieces, divisor, increment_kg, "per_piece")
+    shipment = billed_weight(pieces, divisor, increment_kg, "shipment_total")
+    diverges = (to_milli(per_piece["billed_kg"]) - to_milli(shipment["billed_kg"])
+                > to_milli(tolerance_kg))
+    return {
+        "per_piece_kg": per_piece["billed_kg"],
+        "shipment_total_kg": shipment["billed_kg"],
+        "difference_kg": round(per_piece["billed_kg"] - shipment["billed_kg"], 3),
+        "diverges": diverges,
+        "guidance": (
+            "the two conventions disagree on this shipment; take the convention "
+            "from the contract, and report a clarification with both figures if "
+            "it is silent"
+            if diverges else
+            "both conventions agree, so the convention does not matter here"
+        ),
+    }
+
+
 # --- CalcExpectedFreight -------------------------------------------------------
 
 @dataclass(frozen=True)
