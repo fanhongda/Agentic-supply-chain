@@ -6,6 +6,12 @@ all reference this file — do not restate these rules or these tables in a modu
 > ⚠️ Every number below is a **default pending tariff confirmation**. Divisors, rounding
 > increments, and aggregation conventions are contractual. Confirm each against the carrier's
 > published tariff or the signed contract, and record what you confirmed in the Maintenance Log.
+>
+> **Where a contract is silent, some of these may be taken from industry convention** —
+> rank 3 of the precedence ladder in `SKILL.md`. `config/contract-defaults.yaml` holds which
+> ones, and any value taken from there must be shown in the report as a default rather than
+> as a contractual figure. **Express is excluded**: its divisors are carrier-specific, and
+> defaulting to one misprices the other in the direction that invents overcharges.
 
 ---
 

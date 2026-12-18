@@ -28,6 +28,9 @@ import sys
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "calc"))
+
+import defaults as D  # noqa: E402
 DEFAULT_DIR = ROOT / "rate-drafts"
 
 # Flags that make a row unusable for auditing. A row carrying one cannot be
@@ -52,6 +55,17 @@ BLOCKING_FLAGS = {
 
 # Advisory: worth a look, but they do not stop an audit.
 ADVISORY_FLAGS = {"ladder_anomaly", "unparsed_remark"}
+
+# Flags that stop blocking once an industry default covers the parameter for
+# that service. Rank 3 of the precedence ladder: a contract wins, then the
+# carrier's notice, then these. The row still records that the value came from
+# a default, so the report can say so.
+DEFAULTABLE = {
+    "missing_divisor": "divisor",
+    "missing_increment": "increment_kg",
+    "missing_aggregation": "aggregation",
+    "missing_wm_parameters": "wm_tonne_per_cbm",
+}
 
 TERMINAL = {"approved", "rejected", "superseded", "expired"}
 
@@ -93,8 +107,19 @@ def flags_of(row: dict) -> list[str]:
     return [str(f) for f in raw]
 
 
-def blocking_of(row: dict) -> list[str]:
-    return sorted(f for f in flags_of(row) if f in BLOCKING_FLAGS)
+def blocking_of(row: dict, config: dict | None = None) -> list[str]:
+    """Blocking flags, minus any an industry default already answers."""
+    service = row.get("service") or ""
+    out = []
+    for f in flags_of(row):
+        if f not in BLOCKING_FLAGS:
+            continue
+        parameter = DEFAULTABLE.get(f)
+        if parameter and not D.blocks_approval(service, parameter,
+                                               row.get(parameter), config):
+            continue
+        out.append(f)
+    return sorted(out)
 
 
 def save(files: dict[pathlib.Path, dict]) -> None:
@@ -124,6 +149,22 @@ def cmd_status(files) -> int:
     if pending:
         print("\nStart with: python tools/review_rates.py decisions")
     return 0
+
+
+def covered_by_default(files) -> collections.Counter:
+    """Flags that would block but for a default, so the reviewer sees them."""
+    out = collections.Counter()
+    for _, _, row in rate_rows(files):
+        if row.get("status") in TERMINAL:
+            continue
+        service = row.get("service") or ""
+        for f in flags_of(row):
+            parameter = DEFAULTABLE.get(f)
+            if parameter and not D.blocks_approval(service, parameter,
+                                                   row.get(parameter)):
+                r = D.resolve_parameter(service, parameter, row.get(parameter))
+                out[(service, parameter, r["value"], r["confidence"])] += 1
+    return out
 
 
 def cmd_decisions(files) -> int:
@@ -159,6 +200,16 @@ def cmd_decisions(files) -> int:
         print(f"  {clean:>5} rows   carry no blocking flag and can be approved as a batch")
         print("              python tools/review_rates.py approve --reviewer <you> "
               "--clean --yes\n")
+
+    defaulted = covered_by_default(files)
+    if defaulted:
+        print("Filled from industry convention, not stated in the contract:")
+        for (service, parameter, value, confidence), n in defaulted.most_common():
+            mark = "" if confidence == "high" else f"  [{confidence} confidence]"
+            print(f"  {n:>5} rows   {service} {parameter} = {value}{mark}")
+        print("  These no longer block approval. The audit report shows them as")
+        print("  defaults, so a dispute never rests on an unstated assumption.")
+        print("  Edit config/contract-defaults.yaml to change them.\n")
 
     advisory = collections.Counter()
     for _, _, row in rate_rows(files):

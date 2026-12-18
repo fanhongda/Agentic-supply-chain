@@ -176,3 +176,30 @@ def test_a_missing_draft_directory_says_what_to_do(tmp_path):
     with pytest.raises(RR.ReviewError) as exc:
         RR.load_files(tmp_path / "nope")
     assert "Extract something first" in str(exc.value)
+
+
+# --- the defaults layer, as the gate sees it ----------------------------------
+
+def test_a_defaultable_air_flag_no_longer_blocks(tmp_path):
+    """The IATA divisor is rank 3 of the precedence ladder, not a gap."""
+    d = make(tmp_path, [row(service="AIR", flags=["missing_divisor"])])
+    assert RR.cmd_approve(RR.load_files(d), args()) == 0
+    assert reload_rows(d)[0]["status"] == "approved"
+
+
+def test_the_same_flag_still_blocks_on_express(tmp_path):
+    """Express divisors are carrier-specific; defaulting one misprices the other."""
+    d = make(tmp_path, [row(service="EXPRESS", flags=["missing_divisor"])])
+    assert RR.cmd_approve(RR.load_files(d), args()) == 2
+    assert reload_rows(d)[0]["status"] == "draft"
+
+
+def test_a_non_defaultable_flag_is_unaffected(tmp_path):
+    d = make(tmp_path, [row(service="AIR", flags=["lane_unmapped"])])
+    assert RR.cmd_approve(RR.load_files(d), args()) == 2
+
+
+def test_defaults_are_surfaced_to_the_reviewer(tmp_path):
+    d = make(tmp_path, [row(service="AIR", flags=["missing_divisor"])])
+    counted = RR.covered_by_default(RR.load_files(d))
+    assert ("AIR", "divisor", 6000, "high") in counted

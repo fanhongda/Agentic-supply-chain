@@ -1,0 +1,56 @@
+# Contract parameters that may be taken from industry convention when the
+# contract is silent.
+#
+# This is rank 3 of the precedence ladder in SKILL.md: a signed contract or
+# quote wins, then the carrier's own notice, then these. Nothing here ever
+# overrides a stated value -- it only fills a gap that would otherwise block
+# a rate from being usable at all.
+#
+# Every value taken from here is recorded as `source: default` on the row and
+# must be shown as such in the audit report. A figure disputed with a carrier
+# has to be defensible, and "we assumed the industry convention" is a weaker
+# position than "your contract says so" -- so the report must not let the two
+# look alike.
+
+defaults:
+  AIR:
+    note: >
+      General air freight on a MAWB or HAWB. The IATA volumetric divisor is the
+      industry convention and is rarely restated in a rate annex.
+    divisor:
+      value: 6000
+      confidence: high
+      why: "IATA volumetric divisor for general air freight, 6000 cm3/kg"
+    increment_kg:
+      value: 0.5
+      confidence: high
+      why: "chargeable weight is conventionally rounded up to 0.5 kg"
+    aggregation:
+      value: shipment_total
+      confidence: medium
+      why: >
+        Air freight conventionally compares total actual weight against total
+        volume divided by the divisor, rather than piece by piece. Confirm this
+        one against the carrier's tariff when the shipment is mixed-density:
+        the two conventions can differ by 10% or more.
+
+  LCL:
+    note: >
+      Sea LCL billed on weight-or-measure. The revenue ton convention is
+      standard across the trade.
+    wm_tonne_per_cbm:
+      value: 1000
+      confidence: high
+      why: "1 revenue ton = 1 CBM or 1000 kg, whichever is greater"
+
+# Services that must NEVER take a default. A wrong divisor here does not fail
+# loudly -- it misprices every shipment on the contract, quietly.
+never_default:
+  EXPRESS:
+    why: >
+      Express divisors are carrier-specific: 5000 for DHL Express, FedEx
+      International and UPS Worldwide, 6000 for most SF products. Defaulting to
+      either one misprices the other, and a larger divisor understates
+      chargeable weight, so the audit would expect less than the carrier
+      correctly billed and report an overcharge that is not there.
+    parameters: [divisor, increment_kg, aggregation]
