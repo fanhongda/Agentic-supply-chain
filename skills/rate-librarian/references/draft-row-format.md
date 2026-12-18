@@ -112,7 +112,11 @@ to a rate row and do not pick the nearest existing id.
 |---|---|
 | `lane_unmapped` | A place name that could not be mapped to a code |
 | `no_basis` | A surcharge with no stated basis |
-| `missing_divisor` / `missing_increment` / `missing_aggregation` | Contract parameter not stated |
+| `missing_divisor` | The volumetric divisor is not stated and is not known from the contract |
+| `missing_increment` | The billing increment is not stated |
+| `missing_aggregation` | Per-piece or shipment-total aggregation is not stated |
+| `missing_wm_parameters` | An LCL row billed on W/M with no stated weight-to-measure basis |
+| `unparsed_remark` | A remark that could not be typed. Advisory for approval, but it leaves the rate unenforceable until a human reads it |
 | `open_ended_validity` | No end date stated; needs an agreed one |
 | `figure_unreadable` | A number that could not be read confidently |
 | `zero_ambiguous` | A rate of 0 that could mean "free", "included elsewhere" or "not offered". These are different: priced at zero makes the auditor expect no charge, while "not offered" means this lane has no rate at all and an invoice for it should escalate |
@@ -125,3 +129,9 @@ to a rate row and do not pick the nearest existing id.
 
 A flagged row is still submitted — the reviewer needs to see it. What must never happen is
 a **filled-in value where a flag belonged**.
+
+Most of these **block approval**: `tools/review_rates.py` refuses to approve a row
+carrying one unless the reviewer names that single flag and gives a reason.
+`ladder_anomaly` and `unparsed_remark` are advisory and do not block. Adding a flag here
+means classifying it in that tool too — a test asserts the two lists agree, because a flag
+the gate does not know would pass through silently.
