@@ -216,7 +216,7 @@ python tools/review_rates.py approve --reviewer <你的名字> --clean --yes
 |---|---|---|---|
 | AIR | divisor | **6000** | 高（IATA 标准） |
 | AIR | increment_kg | 0.5 | 高 |
-| AIR | aggregation | shipment_total | **中** — 混装密度差异大时按件 vs 按票可差 10%+，建议向承运商确认一次 |
+| AIR | aggregation | **per_piece** | **中** — 多件/托按件算再累加（业务确认）。但教科书上的 IATA 整票惯例是 shipment_total，所以仍需按承运商 tariff 核实 |
 | LCL | wm_tonne_per_cbm | 1000 | 高（1 revenue ton = 1 CBM 或 1000 kg 取大） |
 
 两条约束：
@@ -229,6 +229,17 @@ python tools/review_rates.py approve --reviewer <你的名字> --clean --yes
 
 **用了默认值的地方必须在报告里显示为默认值**，不能和合同值长得一样。
 拿去跟承运商争时，「合同第 7 页写着 6000」和「业内惯例是 6000」是两个强度完全不同的立场。
+
+**aggregation 的方向不是中性的**，所以这个默认值不能随便定：
+
+| 口径 | 期望值 | 失败方式 |
+|---|---|---|
+| `per_piece`（较大者） | 偏高 | **漏掉**真实超收 |
+| `shipment_total` | 偏低 | **凭空判出**不存在的超收 |
+
+我们选 `per_piece`，因为对一个要让人信任的工具来说「漏报」比「误报」安全。
+但漏报仍然是亏钱，所以核对时**两种口径都算**：均匀货两者完全一致，
+只有混装密度差异大时才分歧（可超过 50%），这时报 ❓ 并列出两个数字，不自行裁决。
 
 改默认值直接编辑 `config/contract-defaults.yaml`。
 

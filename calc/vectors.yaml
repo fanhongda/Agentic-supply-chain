@@ -81,6 +81,40 @@ billed_weight:
     aggregation: shipment_total
     expect: {chargeable_kg: 12.0, billed_kg: 12.0}
 
+# The two aggregation conventions, and when the choice matters. per_piece is
+# always >= shipment_total, so the default is not neutral: it decides whether
+# the tool misses overcharges or invents them.
+aggregation_divergence:
+  - name: mixed density — a heavy piece beside a light bulky one
+    pieces:
+      - {actual_kg: 10.0, l_cm: 30, w_cm: 20, h_cm: 20}
+      - {actual_kg: 2.0, l_cm: 50, w_cm: 40, h_cm: 30}
+    divisor: 6000
+    increment_kg: 0.5
+    expect: {per_piece_kg: 20.0, shipment_total_kg: 12.0, diverges: true}
+
+  - name: uniform pieces — the conventions agree and the choice is moot
+    pieces:
+      - {actual_kg: 8.0, l_cm: 40, w_cm: 30, h_cm: 20}
+      - {actual_kg: 8.0, l_cm: 40, w_cm: 30, h_cm: 20}
+    divisor: 6000
+    increment_kg: 0.5
+    expect: {per_piece_kg: 16.0, shipment_total_kg: 16.0, diverges: false}
+
+  - name: a single piece can never diverge
+    pieces: [{actual_kg: 50.0, l_cm: 95, w_cm: 60, h_cm: 55}]
+    divisor: 6000
+    increment_kg: 0.5
+    expect: {per_piece_kg: 52.5, shipment_total_kg: 52.5, diverges: false}
+
+  - name: all pieces volumetric — still agree
+    pieces:
+      - {actual_kg: 1.0, l_cm: 50, w_cm: 40, h_cm: 30}
+      - {actual_kg: 1.0, l_cm: 50, w_cm: 40, h_cm: 30}
+    divisor: 6000
+    increment_kg: 0.5
+    expect: {per_piece_kg: 20.0, shipment_total_kg: 20.0, diverges: false}
+
 expected_freight:
   - name: break upgrade is cheaper — 100 kg at 3.50 beats 95 kg at 4.20
     evals_case: c10-air-weight-break-legit

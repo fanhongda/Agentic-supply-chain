@@ -143,3 +143,28 @@ def test_a_refusal_is_distinguishable_from_a_programming_error():
     with pytest.raises(ValueError) as exc:
         r.expected_surcharge("per_teu", 1.0)
     assert not isinstance(exc.value, r.RateDataError)
+
+
+@pytest.mark.parametrize("v", VECTORS["aggregation_divergence"],
+                         ids=ids("aggregation_divergence"))
+def test_aggregation_divergence(v):
+    out = r.compare_aggregations([r.Piece(**p) for p in v["pieces"]],
+                                 v["divisor"], v["increment_kg"])
+    check(out, v["expect"], v["name"])
+    assert out["guidance"], "a divergence verdict must explain itself"
+
+
+def test_per_piece_is_never_lighter_than_shipment_total():
+    """Summing the greater of each pair is never less than the greater of the
+    two sums. The default is therefore not neutral: it decides whether the tool
+    misses overcharges or invents them."""
+    cases = [
+        [r.Piece(10.0, 30, 20, 20), r.Piece(2.0, 50, 40, 30)],
+        [r.Piece(1.0, 10, 10, 10), r.Piece(100.0, 10, 10, 10)],
+        [r.Piece(5.0, 60, 50, 40)],
+        [r.Piece(3.0, 20, 20, 20) for _ in range(7)],
+    ]
+    for pieces in cases:
+        out = r.compare_aggregations(pieces, 6000, 0.5)
+        assert out["per_piece_kg"] >= out["shipment_total_kg"]
+        assert out["difference_kg"] >= 0

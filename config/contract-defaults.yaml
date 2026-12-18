@@ -26,13 +26,21 @@ defaults:
       confidence: high
       why: "chargeable weight is conventionally rounded up to 0.5 kg"
     aggregation:
-      value: shipment_total
+      value: per_piece
       confidence: medium
       why: >
-        Air freight conventionally compares total actual weight against total
-        volume divided by the divisor, rather than piece by piece. Confirm this
-        one against the carrier's tariff when the shipment is mixed-density:
-        the two conventions can differ by 10% or more.
+        Multi-piece and palletised air shipments are rated piece by piece and
+        summed. Note the asymmetry: per_piece is always the greater of the two,
+        so this default overstates the expectation and risks MISSING a real
+        overcharge, where shipment_total would understate it and INVENT one.
+        Missing is the safer failure for a tool people have to trust, but it is
+        still a failure -- so the audit computes both and raises a clarification
+        when they disagree and the contract is silent. On a uniform shipment
+        they are identical and nothing needs deciding; they diverge only on
+        mixed density, where the gap can exceed 50%.
+        The textbook IATA consignment convention is shipment_total, so confirm
+        this against the carrier tariff rather than assuming it holds
+        everywhere.
 
   LCL:
     note: >
