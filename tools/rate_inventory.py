@@ -191,12 +191,43 @@ def find_conflicts(rows: list[dict]) -> list[tuple[dict, dict]]:
 
 # Fields that can carry a place, so a reviewer can see what the cell held even
 # though lane_key never got written.
-# Single places only. A composite like unique_lane_id
-# ("FCL_Wuxi-CN-NSA-IN-DP-JCI IN") is row identity, not a place: classifying it
-# reports every row as malformed and buries the one field that is.
-PLACE_FIELDS = ("quoted_origin_port_code", "quoted_destination_port_code",
-                "origin_port", "destination_port", "origin", "destination",
-                "origin_city", "destination_city", "pol", "pod")
+# Place fields are DISCOVERED from the rows, not listed. Every forwarder's
+# extraction names them differently -- quoted_origin_port_code here,
+# origin_port_code or port_of_loading there -- and a hardcoded list silently
+# reports "no place data" for the ones it does not know. That is
+# indistinguishable in the output from an extraction that really wrote no
+# port, and reading one as the other blames a profile for a gap in this tool.
+PLACE_TOKENS = {"port", "ports", "origin", "destination", "dest", "pol", "pod",
+                "city", "place", "location", "terminal", "airport", "loading",
+                "discharge", "pickup", "delivery", "from", "via", "country"}
+
+
+def is_place_field(name: str) -> bool:
+    """True when a field name reads as naming a place."""
+    if name in COMPOSITE_FIELDS or name in NOT_A_DIMENSION:
+        return False
+    return any(t in PLACE_TOKENS for t in re.split(r"[^a-z0-9]+", name.lower()))
+
+
+def place_fields(rows: list[dict]) -> list[str]:
+    names = {k for r in rows for k, v in r.items()
+             if not isinstance(v, (list, dict)) and v not in (None, "")}
+    return sorted(n for n in names if is_place_field(n))
+
+
+# The row's own skeleton. Listing these back drowns the one unfamiliar field
+# name that is the actual lead.
+STRUCTURAL_FIELDS = {"carrier_id", "entity_id", "service", "currency",
+                     "precedence", "domain", "lane_key", "quote_ref"}
+
+
+def other_scalar_fields(rows: list[dict]) -> list[str]:
+    """What these rows DO carry, for when nothing reads as a place."""
+    names = {k for r in rows for k, v in r.items()
+             if not isinstance(v, (list, dict)) and v not in (None, "")}
+    return sorted(n for n in names
+                  if not is_place_field(n) and n not in NOT_A_DIMENSION
+                  and n not in COMPOSITE_FIELDS and n not in STRUCTURAL_FIELDS)
 
 # Row identity, not places: shown so a reviewer can find the rows in the source
 # workbook, and because the broken code is often only visible here.
@@ -272,10 +303,18 @@ def cmd_unmapped(rows: list[dict]) -> int:
 
         values: dict[tuple, int] = collections.Counter()
         for r in members:
-            for field in PLACE_FIELDS:
+            for field in place_fields(members):
                 v = r.get(field)
                 if v not in (None, "") and not isinstance(v, (list, dict)):
                     values[(field, str(v), str(r.get("service", "")))] += 1
+
+        if not values:
+            others = other_scalar_fields(members)
+            print("\n  No field here reads as a place. That is NOT the same as "
+                  "the extraction\n  having written no port -- it may name the "
+                  "field something unrecognised.\n  These rows carry: "
+                  + (", ".join(others) if others else "no scalar fields at all"))
+            print("  Check the source against these before blaming the profile.")
 
         kinds: dict[tuple, list] = collections.defaultdict(list)
         for (field, value, service), n in values.items():

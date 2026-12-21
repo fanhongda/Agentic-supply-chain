@@ -292,7 +292,7 @@ def test_junk_and_contaminated_cells_are_extraction_defects_not_mappings():
 def test_composite_ids_are_not_classified_as_places():
     """unique_lane_id is row identity. Classifying it reported every row as
     malformed and buried the one field that was."""
-    assert "unique_lane_id" not in RI.PLACE_FIELDS
+    assert not RI.is_place_field("unique_lane_id")
     assert "unique_lane_id" in RI.COMPOSITE_FIELDS
 
 
@@ -344,3 +344,39 @@ def test_two_letter_tokens_are_never_typos():
     """Every two-letter string is one edit from many others: 'hk' would read
     as a misspelling of the Japanese form 'kk'."""
     assert RI.suffix_typos("jci_thorn_security_hk") == []
+
+
+# --- place fields are discovered, not listed ----------------------------------
+
+def test_unfamiliar_field_names_are_still_recognised_as_places():
+    """Every forwarder's extraction names these differently. A hardcoded list
+    reported "no place data" for the ones it did not know, which reads in the
+    output exactly like an extraction that wrote no port at all."""
+    for name in ("quoted_origin_port_code", "origin_port_code", "port_of_loading",
+                 "pol", "pod", "loading_port", "origin_city", "destination"):
+        assert RI.is_place_field(name), name
+
+
+def test_a_field_that_merely_contains_the_letters_is_not_a_place():
+    assert not RI.is_place_field("policy")
+    assert not RI.is_place_field("carrier_id")
+
+
+def test_composites_and_prices_are_never_place_fields():
+    assert not RI.is_place_field("unique_lane_id")
+    assert not RI.is_place_field("charges")
+
+
+def test_when_nothing_reads_as_a_place_the_real_fields_are_shown():
+    """Otherwise a reviewer is told there is no port and goes and rewrites a
+    profile that was working."""
+    rows = [{"gateway_node": "NSA", "shipping_point": "Lubbock",
+             "carrier_id": "expeditors", "service": "FCL"}]
+    assert RI.place_fields(rows) == []
+    assert RI.other_scalar_fields(rows) == ["gateway_node", "shipping_point"]
+
+
+def test_structural_fields_are_not_offered_as_leads():
+    rows = [{"carrier_id": "x", "entity_id": "y", "currency": "USD",
+             "gateway_node": "NSA"}]
+    assert RI.other_scalar_fields(rows) == ["gateway_node"]
