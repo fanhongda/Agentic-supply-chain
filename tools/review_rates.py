@@ -28,6 +28,9 @@ import sys
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+
+import draft_store as DS  # noqa: E402
 sys.path.insert(0, str(ROOT / "calc"))
 
 import defaults as D  # noqa: E402
@@ -75,21 +78,12 @@ class ReviewError(Exception):
 
 
 def load_files(directory: pathlib.Path) -> dict[pathlib.Path, dict]:
-    if not directory.is_dir():
-        raise ReviewError(
-            f"no draft directory at {directory}. Extract something first, or "
-            "point --dir at where the drafts are."
-        )
-    out = {}
-    for path in sorted(directory.rglob("*.y*ml")):
-        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
-        if isinstance(doc, list):
-            doc = {"rows": doc}
-        if isinstance(doc, dict) and isinstance(doc.get("rows"), list):
-            out[path] = doc
-    if not out:
-        raise ReviewError(f"no draft files with a rows: list under {directory}")
-    return out
+    """Draft rows by file. Reads yaml, json, jsonl and csv -- see draft_store."""
+    try:
+        return {path: {"rows": rows}
+                for path, rows in DS.discover(directory).items()}
+    except DS.DraftStoreError as exc:
+        raise ReviewError(str(exc)) from exc
 
 
 def rate_rows(files: dict[pathlib.Path, dict]):
@@ -123,16 +117,44 @@ def blocking_of(row: dict, config: dict | None = None) -> list[str]:
 
 
 def save(files: dict[pathlib.Path, dict]) -> None:
-    for path, doc in files.items():
-        path.write_text(
-            yaml.dump(doc, sort_keys=False, allow_unicode=True, width=10_000),
-            encoding="utf-8",
+    unwritable = [p for p in files if not DS.writable(p)]
+    if unwritable:
+        raise ReviewError(
+            f"cannot write back to {unwritable[0].name}: a flat CSV row cannot "
+            "carry the nested conditions and provenance these rows hold. "
+            "Re-emit the extraction as .jsonl and work from that."
         )
+    for path, doc in files.items():
+        DS.write(path, doc["rows"])
 
 
 # --- commands -----------------------------------------------------------------
 
+def duplicate_ids(files) -> dict:
+    """Rate ids appearing in more than one file.
+
+    An extraction commonly emits the same rows as both CSV and JSONL. Both are
+    readable, so without this the tools count every row twice and a reviewer
+    approves the same rate in two places.
+    """
+    seen: dict[str, set] = collections.defaultdict(set)
+    for path, _, row in rate_rows(files):
+        rid = row.get("rate_card_id")
+        if rid:
+            seen[str(rid)].add(path.name)
+    return {rid: sorted(names) for rid, names in seen.items() if len(names) > 1}
+
+
 def cmd_status(files) -> int:
+    dupes = duplicate_ids(files)
+    if dupes:
+        names = sorted({n for names in dupes.values() for n in names})
+        print(f"WARNING: {len(dupes)} rate ids appear in more than one file "
+              f"({', '.join(names)}).")
+        print("An extraction often emits the same rows as both CSV and JSONL. "
+              "Keep one and move the other out of this directory, or every row "
+              "is counted and reviewed twice.\n")
+
     by_status = collections.Counter()
     blocked = 0
     for _, _, row in rate_rows(files):
@@ -402,6 +424,14 @@ def main() -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
+    try:
+        return _dispatch(args, files)
+    except ReviewError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+
+def _dispatch(args, files) -> int:
     if args.cmd == "status":
         return cmd_status(files)
     if args.cmd == "decisions":

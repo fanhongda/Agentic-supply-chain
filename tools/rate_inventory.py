@@ -34,6 +34,9 @@ import sys
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+
+import draft_store as DS  # noqa: E402
 sys.path.insert(0, str(ROOT / "calc"))
 
 import resolution as R  # noqa: E402
@@ -55,19 +58,15 @@ def display_path(path: pathlib.Path) -> str:
 
 
 def load_rows(directory: pathlib.Path) -> list[dict]:
-    """Every rate row across every draft file in the directory."""
-    if not directory.is_dir():
+    """Every rate row across every draft file. Reads yaml, json, jsonl and csv."""
+    try:
+        found = DS.discover(directory)
+    except DS.DraftStoreError:
         return []
     rows = []
-    for path in sorted(directory.rglob("*.y*ml")):
-        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
-        if doc is None:
-            continue
-        items = doc if isinstance(doc, list) else doc.get("rows", [])
-        if not isinstance(items, list):
-            continue
+    for path, items in found.items():
         for item in items:
-            if isinstance(item, dict) and item.get("row_type", "rate") == "rate":
+            if item.get("row_type", "rate") == "rate":
                 item.setdefault("_file", display_path(path))
                 rows.append(item)
     return rows

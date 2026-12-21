@@ -175,7 +175,28 @@ def test_documented_flags_are_all_classified():
 def test_a_missing_draft_directory_says_what_to_do(tmp_path):
     with pytest.raises(RR.ReviewError) as exc:
         RR.load_files(tmp_path / "nope")
-    assert "Extract something first" in str(exc.value)
+    assert "--dir" in str(exc.value), "the message must name the flag to fix"
+
+
+def test_jsonl_drafts_are_read(tmp_path):
+    """A real extraction emitted JSONL, not YAML, and the tools saw nothing."""
+    import json
+    (tmp_path / "d.jsonl").write_text(
+        json.dumps(row()) + "\n", encoding="utf-8")
+    assert RR.cmd_approve(RR.load_files(tmp_path), args()) == 0
+
+
+def test_the_same_rows_in_two_formats_are_reported(tmp_path):
+    """An extraction often emits CSV and JSONL side by side; counting both
+    double-counts every row and reviews each twice."""
+    import csv, json
+    (tmp_path / "d.jsonl").write_text(json.dumps(row()) + "\n", encoding="utf-8")
+    with (tmp_path / "d.csv").open("w", encoding="utf-8", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=["row_type", "rate_card_id"])
+        w.writeheader()
+        w.writerow({"row_type": "rate", "rate_card_id": "rc-1"})
+    dupes = RR.duplicate_ids(RR.load_files(tmp_path))
+    assert "rc-1" in dupes
 
 
 # --- the defaults layer, as the gate sees it ----------------------------------
