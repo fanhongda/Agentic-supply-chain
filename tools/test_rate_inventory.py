@@ -145,3 +145,60 @@ def test_a_malformed_draft_file_does_not_crash_the_tool(tmp_path):
     (tmp_path / "empty.yaml").write_text("", encoding="utf-8")
     write(tmp_path, "good.yaml", [row()])
     assert len(RI.load_rows(tmp_path)) == 1
+
+
+# --- what the overlaps actually are -------------------------------------------
+
+def test_different_container_types_are_not_a_conflict():
+    """A card flattens 20GP, 40GP and 40HC into three rows on one lane. They
+    price different things, so they are not in conflict -- leaving container
+    type out of the key reported every such lane as an overlap."""
+    rows = [row(rate_card_id=f"ct-{ct}", container_type=ct)
+            for ct in ("20GP", "40GP", "40HC")]
+    assert RI.find_conflicts(rows) == []
+
+
+def test_the_same_container_type_twice_is_a_conflict():
+    rows = [row(rate_card_id="a", container_type="20GP"),
+            row(rate_card_id="b", container_type="20GP",
+                effective_from="2026-06-01", effective_to="2027-01-31")]
+    assert len(RI.find_conflicts(rows)) == 1
+
+
+def test_weight_breaks_also_distinguish_rows():
+    rows = [row(rate_card_id=f"b{kg}", min_kg=kg) for kg in (45, 100, 300)]
+    assert RI.find_conflicts(rows) == []
+
+
+def test_only_dimensions_actually_present_enter_the_key():
+    """A row set carrying no container type must not key on an empty string
+    and silently stop detecting real overlaps."""
+    plain = [row(rate_card_id="a"), row(rate_card_id="b")]
+    assert RI.present_dimensions(plain) == []
+    assert len(RI.find_conflicts(plain)) == 1
+
+
+def test_differing_fields_ignores_validity_and_per_row_noise():
+    a = row(rate_card_id="a", container_type="20GP")
+    b = row(rate_card_id="b", container_type="20GP",
+            effective_from="2026-03-01", flags=["x"], _file="other.yaml")
+    assert RI.differing_fields(a, b) == []
+
+
+def test_differing_fields_names_a_dimension_outside_the_key():
+    """The model-problem case: two rows alike except for something the key
+    does not know about."""
+    a = row(rate_card_id="a", shipment_mode="direct")
+    b = row(rate_card_id="b", shipment_mode="transhipment")
+    assert RI.differing_fields(a, b) == ["shipment_mode"]
+
+
+def test_true_duplicates_differ_in_nothing():
+    a = row(rate_card_id="a")
+    b = row(rate_card_id="b")
+    assert RI.differing_fields(a, b) == []
+
+
+def test_explain_returns_non_zero_so_it_can_gate_a_batch():
+    pairs = RI.find_conflicts([row(rate_card_id="a"), row(rate_card_id="b")])
+    assert RI._explain_conflicts(pairs) == 1
