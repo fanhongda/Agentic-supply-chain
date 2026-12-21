@@ -108,20 +108,52 @@ def overlaps(a: R.RateRow, b: R.RateRow) -> bool:
     return a.effective_from <= b.effective_to and b.effective_from <= a.effective_to
 
 
+# Fields that distinguish one priced thing from another on the same lane. A
+# card commonly flattens these into separate rows -- 20GP, 40GP and 40HC for one
+# port pair -- and two rows differing in one of them are not in conflict at all.
+# Leaving them out of the key reported every such lane as an overlap.
+CHARGE_DIMENSIONS = (
+    "container_type", "equipment", "min_kg", "weight_break", "break_min_kg",
+    "charge_type", "charge", "service_level", "product", "movement_type",
+    "commodity",
+)
+
+# Never part of the key: they are the thing being compared, or per-row noise.
+NEVER_KEY = {"effective_from", "effective_to", "rate_card_id", "provenance",
+             "_file", "status", "flags", "conditions", "review_note",
+             "reviewed_by", "reviewed_on", "submitted_by", "extracted_at"}
+
+
+def present_dimensions(rows: list[dict]) -> list[str]:
+    """Charge dimensions these rows actually carry."""
+    return [d for d in CHARGE_DIMENSIONS
+            if any(r.get(d) not in (None, "") for r in rows)]
+
+
+def conflict_key(item: dict, dimensions: list[str]) -> tuple:
+    row = to_rate_row(item)
+    base = (row.domain, row.carrier_id, row.entity_id, row.service,
+            row.lane_key, row.currency, row.precedence)
+    return base + tuple(str(item.get(d) or "") for d in dimensions)
+
+
 def find_conflicts(rows: list[dict]) -> list[tuple[dict, dict]]:
-    """Approved rows sharing a key with overlapping validity.
+    """Rows sharing a key with overlapping validity.
 
     This is what makes an invoice unresolvable later: resolution refuses to
     tie-break, so two overlapping rows become an escalation rather than a
     verdict. Catching it at extraction time is far cheaper.
+
+    The key includes whichever charge dimensions the rows carry, because two
+    rows differing in container type or weight break price different things and
+    are not in conflict.
     """
+    live = [r for r in rows if r.get("status") in ("approved", "draft", "in_review")]
+    dimensions = present_dimensions(live)
+
     groups: dict[tuple, list[dict]] = collections.defaultdict(list)
-    for item in rows:
-        if item.get("status") not in ("approved", "draft", "in_review"):
-            continue
-        row = to_rate_row(item)
-        groups[(row.domain, row.carrier_id, row.entity_id, row.service,
-                row.lane_key, row.currency, row.precedence)].append(item)
+    for item in live:
+        groups[conflict_key(item, dimensions)].append(item)
 
     out = []
     for members in groups.values():
@@ -130,6 +162,12 @@ def find_conflicts(rows: list[dict]) -> list[tuple[dict, dict]]:
                 if overlaps(to_rate_row(a), to_rate_row(b)):
                     out.append((a, b))
     return out
+
+
+def differing_fields(a: dict, b: dict) -> list[str]:
+    """What tells two overlapping rows apart, besides their validity."""
+    keys = (set(a) | set(b)) - NEVER_KEY
+    return sorted(k for k in keys if a.get(k) != b.get(k))
 
 
 def cmd_list(rows: list[dict]) -> int:
@@ -235,11 +273,20 @@ def cmd_covers(rows: list[dict], args) -> int:
     return 0
 
 
-def cmd_conflicts(rows: list[dict]) -> int:
+def cmd_conflicts(rows: list[dict], explain: bool = False) -> int:
     pairs = find_conflicts(rows)
+    live = [r for r in rows if r.get("status") in ("approved", "draft", "in_review")]
+    dimensions = present_dimensions(live)
+    if dimensions:
+        print(f"Charge dimensions found on these rows, and included in the key: "
+              f"{', '.join(dimensions)}\n")
+
     if not pairs:
         print("no overlapping rows")
         return 0
+
+    if explain:
+        return _explain_conflicts(pairs)
     print(f"{len(pairs)} overlapping pair(s) — these make an invoice unresolvable, "
           "because resolution refuses to tie-break:\n")
     for a, b in pairs:
@@ -254,6 +301,53 @@ def cmd_conflicts(rows: list[dict]) -> int:
     return 1
 
 
+def _explain_conflicts(pairs) -> int:
+    """Group overlaps by what distinguishes the two rows.
+
+    Three outcomes, and they call for different fixes:
+      nothing differs      true duplicates -- the same rows entered twice, or
+                           the card itself repeats them
+      a charge dimension   the key is missing a dimension; a MODEL fix, not a
+                           data one, and the signature names which field
+      something else       a genuine clash of two rates for one priced thing
+    """
+    signatures = collections.Counter()
+    examples: dict[tuple, tuple] = {}
+    for a, b in pairs:
+        sig = tuple(differing_fields(a, b))
+        signatures[sig] += 1
+        examples.setdefault(sig, (a, b))
+
+    print(f"{len(pairs)} overlapping pair(s), grouped by what tells the two "
+          f"rows apart:\n")
+    for sig, n in signatures.most_common():
+        a, b = examples[sig]
+        if not sig:
+            print(f"  {n:>5} pairs   IDENTICAL apart from their validity period")
+            print("              True duplicates. Either the same rows were "
+                  "entered twice, or\n              the card itself repeats "
+                  "them. Supersede the older set.")
+        else:
+            in_key = [f for f in sig if f in CHARGE_DIMENSIONS]
+            print(f"  {n:>5} pairs   differ in: {', '.join(sig)}")
+            if in_key:
+                print(f"              {', '.join(in_key)} is a charge dimension "
+                      "and is already in the key,\n              so these rows "
+                      "also match on it. Look at the values below.")
+            else:
+                print("              None of these is in the resolution key. If "
+                      "one of them should\n              be, that is a MODEL "
+                      "fix -- the key is missing a dimension.")
+        for row in (a, b):
+            shown = {f: row.get(f) for f in sig} if sig else {}
+            extra = f"  {shown}" if shown else ""
+            print(f"                {row.get('rate_card_id','?')}  "
+                  f"{row.get('effective_from','?')}..{row.get('effective_to','?')}"
+                  f"{extra}")
+        print()
+    return 1
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -262,7 +356,9 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("list", help="what has been extracted, by carrier")
-    sub.add_parser("conflicts", help="overlapping validity on the same key")
+    p_con = sub.add_parser("conflicts", help="overlapping validity on the same key")
+    p_con.add_argument("--explain", action="store_true",
+                       help="group overlaps by what tells the two rows apart")
 
     p_seen = sub.add_parser("seen", help="has this document been extracted before")
     p_seen.add_argument("file", type=pathlib.Path)
@@ -286,7 +382,7 @@ def main() -> int:
     if args.cmd == "covers":
         return cmd_covers(rows, args)
     if args.cmd == "conflicts":
-        return cmd_conflicts(rows)
+        return cmd_conflicts(rows, explain=getattr(args, "explain", False))
     return 2
 
 
