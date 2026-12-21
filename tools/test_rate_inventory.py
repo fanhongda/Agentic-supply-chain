@@ -202,3 +202,57 @@ def test_true_duplicates_differ_in_nothing():
 def test_explain_returns_non_zero_so_it_can_gate_a_batch():
     pairs = RI.find_conflicts([row(rate_card_id="a"), row(rate_card_id="b")])
     assert RI._explain_conflicts(pairs) == 1
+
+
+# --- an unmapped lane is not a lane -------------------------------------------
+
+def test_unmapped_lanes_do_not_collide_with_each_other():
+    """lane_key is "" when a port code never mapped. Keying on it made every
+    unmapped row the same lane as every other, so one unmapped destination
+    code manufactured an overlap for every pair of origins on the card."""
+    rows = [row(rate_card_id=f"c{i}", lane_key="", unique_lane_id=f"FCL_City{i}-CN-NSA-IN")
+            for i in range(4)]
+    assert RI.find_conflicts(rows) == []
+    assert len(RI.unmapped_lanes(rows)) == 4
+
+
+def test_unmapped_rows_are_reported_not_silently_dropped():
+    rows = [row(rate_card_id="a", lane_key="")]
+    assert RI.cmd_conflicts(rows) == 1          # non-zero: still not clean
+
+
+def test_a_mapped_lane_is_still_checked():
+    rows = [row(rate_card_id="a", lane_key="CNSHA-INBOM"),
+            row(rate_card_id="b", lane_key="CNSHA-INBOM")]
+    assert len(RI.find_conflicts(rows)) == 1
+    assert RI.unmapped_lanes(rows) == []
+
+
+# --- prices and volumes are not candidate dimensions --------------------------
+
+def test_prices_are_not_reported_as_a_possible_key_dimension():
+    """Two rows differing in price is the definition of a conflict. Offering
+    the price as a field that might belong in the key inverts the check."""
+    a = row(rate_card_id="a", charges=[{"charge_type": "pickup", "value": 188.5}])
+    b = row(rate_card_id="b", charges=[{"charge_type": "pickup", "value": 127.0}])
+    assert RI.differing_fields(a, b) == []
+
+
+def test_volume_statistics_are_not_reported_either():
+    a = row(rate_card_id="a", gross_weight_kg=39869.7, volume_cbm=39.87)
+    b = row(rate_card_id="b", gross_weight_kg=49446.0, volume_cbm=49.45)
+    assert RI.differing_fields(a, b) == []
+
+
+def test_the_one_scalar_that_matters_is_not_buried():
+    a = row(rate_card_id="a", origin_city="Wuxi", gross_weight_kg=39869.7,
+            charges=[{"value": 188.5}], container_rates=[{"ocean_freight": 1200}])
+    b = row(rate_card_id="b", origin_city="Shanghai", gross_weight_kg=49446.0,
+            charges=[{"value": 127.0}], container_rates=[{"ocean_freight": 1100}])
+    assert RI.differing_fields(a, b) == ["origin_city"]
+
+
+def test_row_label_falls_back_when_there_is_no_rate_card_id():
+    assert RI.row_label({"unique_lane_id": "FCL_Wuxi-CN-NSA-IN"}) == "FCL_Wuxi-CN-NSA-IN"
+    assert RI.row_label({"lane_key": "CNSHA-INBOM"}) == "CNSHA-INBOM"
+    assert RI.row_label({}) == "?"

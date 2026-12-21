@@ -123,6 +123,22 @@ NEVER_KEY = {"effective_from", "effective_to", "rate_card_id", "provenance",
              "_file", "status", "flags", "conditions", "review_note",
              "reviewed_by", "reviewed_on", "submitted_by", "extracted_at"}
 
+# The prices themselves. Two rows differing here is the definition of a
+# conflict, not something that could tell them apart -- keying on a price would
+# mean no two rates ever conflict, which is exactly the check being made.
+PRICE_FIELDS = {"charges", "container_rates", "breaks", "surcharges",
+                "surcharge_observations", "minimum_charge", "rate", "rate_raw",
+                "rate_per_kg", "per_kg", "per_wm", "amount", "value", "minimum"}
+
+# How much was shipped on this lane -- the tender's volume basis, carried
+# through from the RFQ. It records history, it does not price anything, so it
+# can never be a resolution dimension.
+VOLUME_STATISTICS = {"gross_weight_kg", "volume_cbm", "shipment_reference_weight_kg",
+                     "chargeable_weight_kg", "shipments", "shipment_count",
+                     "annual_volume", "teu", "containers", "pieces"}
+
+NOT_A_DIMENSION = NEVER_KEY | PRICE_FIELDS | VOLUME_STATISTICS
+
 
 def present_dimensions(rows: list[dict]) -> list[str]:
     """Charge dimensions these rows actually carry."""
@@ -147,8 +163,15 @@ def find_conflicts(rows: list[dict]) -> list[tuple[dict, dict]]:
     The key includes whichever charge dimensions the rows carry, because two
     rows differing in container type or weight break price different things and
     are not in conflict.
+
+    Rows whose lane never mapped are excluded. Their lane_key is the empty
+    string, so keying on it makes every unmapped row the same lane as every
+    other -- Bristol-UK and Dublin-IE collide, and one unmapped port code
+    manufactures overlaps across a whole card. They are not known to be in
+    conflict; they are not known to be anything until the lane is mapped.
     """
-    live = [r for r in rows if r.get("status") in ("approved", "draft", "in_review")]
+    live = [r for r in rows if r.get("status") in ("approved", "draft", "in_review")
+            and (r.get("lane_key") or "")]
     dimensions = present_dimensions(live)
 
     groups: dict[tuple, list[dict]] = collections.defaultdict(list)
@@ -164,10 +187,45 @@ def find_conflicts(rows: list[dict]) -> list[tuple[dict, dict]]:
     return out
 
 
+def row_label(row: dict) -> str:
+    """Something a reviewer can find the row by.
+
+    Not every extraction writes rate_card_id, and a column of bare "?" tells a
+    reviewer nothing about which rows to go and look at.
+    """
+    for field in ("rate_card_id", "unique_lane_id", "lane_key", "_file"):
+        value = row.get(field)
+        if value:
+            return str(value)
+    return "?"
+
+
+def unmapped_lanes(rows: list[dict]) -> list[dict]:
+    """Live rows carrying no lane_key, which cannot be checked for overlap."""
+    return [r for r in rows
+            if r.get("status") in ("approved", "draft", "in_review")
+            and not (r.get("lane_key") or "")]
+
+
 def differing_fields(a: dict, b: dict) -> list[str]:
-    """What tells two overlapping rows apart, besides their validity."""
-    keys = (set(a) | set(b)) - NEVER_KEY
-    return sorted(k for k in keys if a.get(k) != b.get(k))
+    """Candidate dimensions that tell two overlapping rows apart.
+
+    Only scalars are candidates. A nested list or dict is structure -- a
+    schedule of charges, a table of container rates -- and reporting it as a
+    possible key dimension buries the one scalar field that is the real answer.
+    Prices and volume statistics are excluded for the same reason: prices are
+    what is being compared, and volumes price nothing.
+    """
+    keys = (set(a) | set(b)) - NOT_A_DIMENSION
+    out = []
+    for k in keys:
+        va, vb = a.get(k), b.get(k)
+        if va == vb:
+            continue
+        if any(isinstance(v, (list, dict)) for v in (va, vb)):
+            continue
+        out.append(k)
+    return sorted(out)
 
 
 def cmd_list(rows: list[dict]) -> int:
@@ -281,9 +339,17 @@ def cmd_conflicts(rows: list[dict], explain: bool = False) -> int:
         print(f"Charge dimensions found on these rows, and included in the key: "
               f"{', '.join(dimensions)}\n")
 
+    skipped = unmapped_lanes(rows)
+    if skipped:
+        print(f"{len(skipped)} row(s) have no lane_key and were NOT checked. An "
+              "unmapped lane cannot be\ncompared: every such row would key on the "
+              "same empty string and collide with\nevery other. Map them first "
+              "(review_rates.py decisions shows lane_unmapped),\nthen run this "
+              "again -- the overlap count is only meaningful once they are in.\n")
+
     if not pairs:
-        print("no overlapping rows")
-        return 0
+        print("no overlapping rows among the lanes that are mapped")
+        return 1 if skipped else 0
 
     if explain:
         return _explain_conflicts(pairs)
@@ -341,7 +407,7 @@ def _explain_conflicts(pairs) -> int:
         for row in (a, b):
             shown = {f: row.get(f) for f in sig} if sig else {}
             extra = f"  {shown}" if shown else ""
-            print(f"                {row.get('rate_card_id','?')}  "
+            print(f"                {row_label(row)}  "
                   f"{row.get('effective_from','?')}..{row.get('effective_to','?')}"
                   f"{extra}")
         print()
