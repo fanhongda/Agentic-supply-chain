@@ -30,6 +30,13 @@ Rules:
 - A rate covering a region ("Asia to North Europe") has no lane_type in this model. Flag
   it: either it enumerates to several rows, or the data model needs extending. Do not
   invent a `region_pair`.
+- **One cell naming two places is two rows.** `DFW/HOU-KUL` is a rate covering two
+  origins; emit one row per origin and keep the original text on both. Separators seen in
+  the wild: `/`, `,`, `;`, ` OR `.
+- **Air lanes need IATA codes, sea lanes need UN/LOCODE.** A card sometimes writes air
+  lanes with UN/LOCODE (`USHOU-HKHKG`). Do not translate it yourself: a city with more
+  than one airport has more than one answer, and the invoice will carry whichever the
+  carrier used. Flag `lane_unmapped` and let a reviewer decide.
 
 ---
 
@@ -129,7 +136,9 @@ Never edit a row in place. New row for the new rate, old row marked `superseded`
 - Watch for European decimal commas: `1.234,50` is `1234.50`. Decide from other figures in
   the same document, and ask if unclear.
 - Percentages as the number, not the fraction: `24.5%` → `24.5`.
-- Keep at most 2 decimals for money and weight. If the document carries more precision,
-  record it verbatim in `source_text` and flag the row — downstream arithmetic assumes
-  2 decimals.
+- Keep at most 2 decimals for **amounts**. A per-unit **rate** may carry up to four
+  (air rates of `3.456` per kg are ordinary), and the calculation layer handles that
+  exactly — do not round a rate to 2 decimals, because `3.456` over 1,000 kg is 3,456.00
+  and rounding makes it 3,460.00. Beyond four decimals, record it verbatim and flag the
+  row: the arithmetic refuses rather than guessing the intended precision.
 - A figure you cannot read confidently is **null plus a flag**, never a best guess.

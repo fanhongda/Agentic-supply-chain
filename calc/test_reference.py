@@ -168,3 +168,28 @@ def test_per_piece_is_never_lighter_than_shipment_total():
         out = r.compare_aggregations(pieces, 6000, 0.5)
         assert out["per_piece_kg"] >= out["shipment_total_kg"]
         assert out["difference_kg"] >= 0
+
+
+@pytest.mark.parametrize("v", VECTORS["rate_precision"], ids=ids("rate_precision"))
+def test_rate_precision(v):
+    """A rate rounded to cents before multiplying loses real money."""
+    if "surcharge" in v:
+        s = v["surcharge"]
+        got = r.expected_surcharge(s["basis"], s["rate"], **s["measures"])
+    else:
+        got = r.expected_freight(v["billed_kg"], [r.Break(**b) for b in v["breaks"]])
+    assert got["expected_amount"] == pytest.approx(v["expect"], abs=1e-9), v["name"]
+
+
+def test_a_rate_is_not_rounded_to_cents_before_multiplying():
+    """The bug this guards: 3.456 over 1000 kg became 3460.00 instead of
+    3456.00, a four-dollar discrepancy reported against a correct invoice."""
+    exact = 3.456 * 1000
+    got = r.expected_freight(1000.0, [r.Break(0, 3.456)])["expected_amount"]
+    assert got == pytest.approx(exact, abs=0.005)
+
+
+def test_amounts_still_settle_in_cents():
+    """Rates carry four decimals; the amount they produce does not."""
+    got = r.expected_freight(3.0, [r.Break(0, 1.0001)])["expected_amount"]
+    assert got == round(got, 2)
