@@ -38,6 +38,37 @@ class LaneError(ValueError):
     """Raised when a lane cannot be normalized. Never guess a lane."""
 
 
+# Patterns worth naming, because the generic "not a valid code" message leaves
+# a reviewer to work out what the cell actually contains. All of these came off
+# real rate cards.
+RE_MULTIPLE = re.compile(r"[/,;]|\bOR\b")
+
+
+def _diagnose(lane_type: str, label: str, raw: str, code: str) -> str:
+    """Say what the cell looks like and what has to happen, not just that it failed."""
+    if RE_MULTIPLE.search(str(raw).upper()):
+        return (f"It names more than one place ({raw!r}). One rate covering two "
+                "origins is two rows, not one lane -- split it, and keep the "
+                "original text on both.")
+
+    if lane_type == "airport_pair" and RE_UNLOCODE.match(code):
+        return (f"It looks like a UN/LOCODE. An air lane needs the IATA airport "
+                f"code, and the mapping is a human decision: a city with more "
+                f"than one airport has more than one answer, and the invoice "
+                f"will carry whichever the carrier used.")
+
+    if lane_type == "port_pair" and RE_IATA.match(code):
+        return ("It looks like an IATA airport code. A sea lane needs the "
+                "UN/LOCODE of the port.")
+
+    if len(code) > 5 or not code.isalnum():
+        return ("It looks like a place name rather than a code. Mapping a name "
+                "to a code is a human decision -- there is more than one port "
+                "called Shanghai.")
+
+    return "Leave lane_key null, flag it, and let a reviewer map it."
+
+
 def _clean(value: str) -> str:
     return re.sub(r"[\s ]+", "", str(value)).upper()
 
@@ -62,11 +93,13 @@ def normalize_lane(lane_type: str, origin: str, dest: str, carrier_id: str | Non
         raise LaneError(f"{lane_type} needs both an origin and a destination")
 
     pattern, expected = VALIDATORS[lane_type]
-    for label, code in (("origin", o), ("destination", d)):
-        if not pattern.match(code):
-            raise LaneError(
-                f"{label} {code!r} is not a valid {lane_type} code: expected {expected}"
-            )
+    for label, raw, code in (("origin", origin, o), ("destination", dest, d)):
+        if pattern.match(code):
+            continue
+        raise LaneError(
+            f"{label} {code!r} is not a valid {lane_type} code: expected "
+            f"{expected}. {_diagnose(lane_type, label, raw, code)}"
+        )
 
     if lane_type == "zone":
         if not carrier_id:

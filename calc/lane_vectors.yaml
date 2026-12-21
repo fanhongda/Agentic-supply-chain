@@ -85,6 +85,32 @@ errors:
     dest: ""
     raises: "takes no origin or destination"
 
+  # Patterns off a real card, where "not a valid code" alone left the reviewer
+  # to work out what the cell actually held.
+  - name: a UN/LOCODE on an air lane names the mapping that is needed
+    lane_type: airport_pair
+    origin: USHOU
+    dest: HKHKG
+    raises: "looks like a UN/LOCODE"
+
+  - name: one cell naming two origins is two rows, not one lane
+    lane_type: airport_pair
+    origin: DFW/HOU
+    dest: KUL
+    raises: "more than one place"
+
+  - name: a comma separates two places just as a slash does
+    lane_type: port_pair
+    origin: "CNSHA, CNNGB"
+    dest: NLRTM
+    raises: "more than one place"
+
+  - name: an IATA code on a sea lane says which code is wanted
+    lane_type: port_pair
+    origin: PVG
+    dest: FRA
+    raises: "looks like an IATA airport code"
+
 roundtrip:
   - {lane_key: CNSHA-NLRTM, lane_type: port_pair, origin: CNSHA, destination: NLRTM}
   - {lane_key: PVG-FRA, lane_type: airport_pair, origin: PVG, destination: FRA}

@@ -256,6 +256,38 @@ surcharge_errors:
 # (20GP -60, 40GP/40HC -120). Before this, expected_freight crashed with an
 # internal message about ceilings while expected_surcharge quietly returned a
 # negative expected amount -- two different wrong answers to the same input.
+# A per-unit RATE is not an amount. Amounts settle in cents; rates routinely
+# carry three or four decimals, and a real card produced 87 rows of them.
+# Rounding a rate to cents before multiplying it out loses real money and
+# reports a discrepancy that does not exist.
+rate_precision:
+  - name: a three-decimal air rate multiplies out exactly
+    billed_kg: 1000.0
+    breaks: [{min_kg: 0, rate_per_kg: 3.456}]
+    expect: 3456.00
+
+  - name: a four-decimal rate multiplies out exactly
+    billed_kg: 2000.0
+    breaks: [{min_kg: 0, rate_per_kg: 0.8125}]
+    expect: 1625.00
+
+  - name: two decimals are unchanged by the higher precision
+    billed_kg: 95.0
+    breaks: [{min_kg: 0, rate_per_kg: 4.20}]
+    expect: 399.00
+
+  - name: a four-decimal surcharge rate per kg
+    surcharge: {basis: per_kg, rate: 0.8125, measures: {weight_kg: 2000}}
+    expect: 1625.00
+
+  - name: a fractional per-TEU rate
+    surcharge: {basis: per_teu, rate: 120.125, measures: {teu: 4}}
+    expect: 480.50
+
+  - name: a four-decimal per-CBM rate
+    surcharge: {basis: per_cbm, rate: 0.5525, measures: {cbm: 2.4}}
+    expect: 1.33
+
 refusals:
   - name: a negative freight rate is refused, not multiplied out
     kind: freight
@@ -283,6 +315,12 @@ refusals:
     breaks: [{min_kg: 0, rate_per_kg: 2.80}]
     minimum_charge: -25.0
     raises: "negative minimum charge"
+
+  - name: a rate with more than four decimals is refused, not rounded away
+    kind: freight
+    billed_kg: 100.0
+    breaks: [{min_kg: 0, rate_per_kg: 1.234567}]
+    raises: "more than four decimal places"
 
   - name: a negative actual weight is refused
     kind: weight

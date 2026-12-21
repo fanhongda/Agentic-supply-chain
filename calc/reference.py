@@ -51,13 +51,39 @@ def to_cents(value: float) -> int:
     return int(round(value * 100))
 
 
+class RateDataError(ValueError):
+    """A rate figure that must not be computed with until a human has seen it."""
+
+
 def to_bp(percent: float) -> int:
     """A percentage -> basis points. 24.5% -> 2450."""
     return int(round(percent * 100))
 
 
-class RateDataError(ValueError):
-    """A rate figure that must not be computed with until a human has seen it."""
+# A per-unit RATE is not an amount. Amounts settle in cents; rates routinely
+# carry three or four decimals -- air rates of 3.456 per kg are ordinary.
+# Rounding a rate to cents before multiplying it out loses real money: 3.456
+# over 1000 kg becomes 3460.00 instead of 3456.00, and the audit reports a
+# four-dollar discrepancy that does not exist. So rates are carried in
+# ten-thousandths and only the final amount is rounded to cents.
+RATE_SCALE = 10_000
+
+
+def to_rate(value: float) -> int:
+    """A per-unit rate -> integer ten-thousandths.
+
+    Refuses more precision than that rather than rounding it away silently,
+    because a rate nobody can represent is a figure nobody should compute with.
+    """
+    scaled = value * RATE_SCALE
+    nearest = round(scaled)
+    if abs(scaled - nearest) > 1e-6:
+        raise RateDataError(
+            f"rate {value} carries more than four decimal places. Rounding it "
+            "would change the amount it produces, so confirm the intended "
+            "precision rather than letting it be guessed."
+        )
+    return int(nearest)
 
 
 def require_non_negative(value: float, what: str) -> float:
@@ -229,7 +255,7 @@ def expected_freight(
             "basis_kg": billed_kg,
             "break_kg": b.min_kg,
             "rate_per_kg": b.rate_per_kg,
-            "amount_cents": ceil_div(billed_g * to_cents(b.rate_per_kg), 1000),
+            "amount_cents": ceil_div(billed_g * to_rate(b.rate_per_kg), 100_000),
             "kind": "own_weight",
         })
 
@@ -240,7 +266,7 @@ def expected_freight(
                 "basis_kg": b.min_kg,
                 "break_kg": b.min_kg,
                 "rate_per_kg": b.rate_per_kg,
-                "amount_cents": ceil_div(b_g * to_cents(b.rate_per_kg), 1000),
+                "amount_cents": ceil_div(b_g * to_rate(b.rate_per_kg), 100_000),
                 "kind": "break_upgrade",
             })
 
@@ -285,17 +311,17 @@ def expected_surcharge(basis: str, rate: float, **measures) -> dict:
         return v
 
     if basis == "per_kg":
-        cents = ceil_div(to_milli(need("weight_kg")) * to_cents(rate), 1000)
+        cents = ceil_div(to_milli(need("weight_kg")) * to_rate(rate), 100_000)
     elif basis == "percent":
         cents = ceil_div(to_cents(need("base_amount")) * to_bp(rate), 10000)
     elif basis == "per_teu":
-        cents = int(need("teu")) * to_cents(rate)
+        cents = ceil_div(int(need("teu")) * to_rate(rate), 100)
     elif basis == "per_container":
-        cents = int(need("container_count")) * to_cents(rate)
+        cents = ceil_div(int(need("container_count")) * to_rate(rate), 100)
     elif basis == "per_cbm":
-        cents = ceil_div(to_milli(need("cbm")) * to_cents(rate), 1000)
+        cents = ceil_div(to_milli(need("cbm")) * to_rate(rate), 100_000)
     else:  # per_revenue_ton
-        cents = ceil_div(to_milli(need("revenue_tons")) * to_cents(rate), 1000)
+        cents = ceil_div(to_milli(need("revenue_tons")) * to_rate(rate), 100_000)
 
     return {
         "expected_amount": cents / 100,
