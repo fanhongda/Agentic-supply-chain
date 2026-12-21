@@ -256,3 +256,49 @@ def test_row_label_falls_back_when_there_is_no_rate_card_id():
     assert RI.row_label({"unique_lane_id": "FCL_Wuxi-CN-NSA-IN"}) == "FCL_Wuxi-CN-NSA-IN"
     assert RI.row_label({"lane_key": "CNSHA-INBOM"}) == "CNSHA-INBOM"
     assert RI.row_label({}) == "?"
+
+
+# --- which forwarder, which file, what the cell held ---------------------------
+
+def test_a_loose_code_is_safe_to_map():
+    kind, _ = RI.classify_place("NSA", "FCL")
+    assert kind == "LOOSE CODE"
+
+
+def test_a_valid_code_says_so_rather_than_sending_the_reviewer_hunting():
+    """A row can be unmapped because of its destination while its origin is
+    fine. Reporting the good end as a problem wastes the review."""
+    kind, _ = RI.classify_place("CNSHA", "FCL")
+    assert kind == "ALREADY VALID"
+
+
+def test_an_iata_code_is_valid_for_air_and_loose_for_sea():
+    assert RI.classify_place("PVG", "AIR")[0] == "ALREADY VALID"
+    assert RI.classify_place("PVG", "FCL")[0] == "LOOSE CODE"
+
+
+def test_a_city_is_not_offered_as_a_safe_mapping():
+    kind, advice = RI.classify_place("Wuxi", "FCL")
+    assert kind == "PLACE NAME"
+    assert "DISCARDS" in advice
+
+
+def test_junk_and_contaminated_cells_are_extraction_defects_not_mappings():
+    assert RI.classify_place("0", "FCL")[0] == "EXTRACTION DEFECT"
+    assert RI.classify_place("", "FCL")[0] == "EXTRACTION DEFECT"
+    assert RI.classify_place("Shanghai(Fixed)", "FCL")[0] == "EXTRACTION DEFECT"
+
+
+def test_composite_ids_are_not_classified_as_places():
+    """unique_lane_id is row identity. Classifying it reported every row as
+    malformed and buried the one field that was."""
+    assert "unique_lane_id" not in RI.PLACE_FIELDS
+    assert "unique_lane_id" in RI.COMPOSITE_FIELDS
+
+
+def test_unmapped_report_is_clean_when_every_lane_mapped():
+    assert RI.cmd_unmapped([row(rate_card_id="a", lane_key="CNSHA-INBOM")]) == 0
+
+
+def test_unmapped_report_is_non_zero_when_rows_are_unmapped():
+    assert RI.cmd_unmapped([row(rate_card_id="a", lane_key="")]) == 1

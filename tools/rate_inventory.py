@@ -29,6 +29,7 @@ import argparse
 import collections
 import hashlib
 import pathlib
+import re
 import sys
 
 import yaml
@@ -39,6 +40,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import draft_store as DS  # noqa: E402
 sys.path.insert(0, str(ROOT / "calc"))
 
+import lanes as L  # noqa: E402
 import resolution as R  # noqa: E402
 import ruleset as RS  # noqa: E402
 
@@ -185,6 +187,126 @@ def find_conflicts(rows: list[dict]) -> list[tuple[dict, dict]]:
                 if overlaps(to_rate_row(a), to_rate_row(b)):
                     out.append((a, b))
     return out
+
+
+# Fields that can carry a place, so a reviewer can see what the cell held even
+# though lane_key never got written.
+# Single places only. A composite like unique_lane_id
+# ("FCL_Wuxi-CN-NSA-IN-DP-JCI IN") is row identity, not a place: classifying it
+# reports every row as malformed and buries the one field that is.
+PLACE_FIELDS = ("quoted_origin_port_code", "quoted_destination_port_code",
+                "origin_port", "destination_port", "origin", "destination",
+                "origin_city", "destination_city", "pol", "pod")
+
+# Row identity, not places: shown so a reviewer can find the rows in the source
+# workbook, and because the broken code is often only visible here.
+COMPOSITE_FIELDS = ("unique_lane_id", "lane", "lane_raw", "rate_card_id")
+
+# Which code shape a lane of this service needs, per calc/lanes.py.
+SERVICE_LANE_TYPE = {"FCL": "port_pair", "LCL": "port_pair", "SEA": "port_pair",
+                     "AIR": "airport_pair", "EXPRESS": "zone"}
+
+RE_JUNK = re.compile(r"^[\W\d_]*$")
+
+
+def classify_place(value: str, service: str = "") -> tuple[str, str]:
+    """What kind of problem this value is, and what fixes it.
+
+    Four kinds, and conflating them is expensive. A code written loosely is a
+    safe mapping. A city name is NOT: folding it to the port it sails from
+    throws away the origin that prices the drayage, which is the very gap
+    section 7c item 2 describes. Junk is not a mapping question at all -- the
+    extraction took the wrong column. And a value that is ALREADY valid has to
+    say so, or a reviewer goes looking in the wrong field: a row can be
+    unmapped because of its destination while its origin is perfectly fine.
+    """
+    raw = str(value or "").strip()
+    if not raw or RE_JUNK.match(raw):
+        return ("EXTRACTION DEFECT",
+                "the cell holds no place at all -- go and look at the source "
+                "column, this is not something a mapping can fix")
+
+    code = L._clean(raw)
+    lane_type = SERVICE_LANE_TYPE.get(str(service).upper())
+    pattern = L.VALIDATORS.get(lane_type, (None, ""))[0] if lane_type else None
+
+    if pattern is not None and pattern.match(code):
+        return ("ALREADY VALID",
+                "a correct code for this service -- NOT what is blocking these "
+                "rows. Look at the other end of the lane")
+
+    if L.RE_UNLOCODE.match(code) or L.RE_IATA.match(code):
+        return ("LOOSE CODE",
+                "a real code in the wrong shape for this service (NSA for "
+                "INNSA, SHA for CNSHA). Safe to map: same place, right spelling")
+
+    if not code.isalnum():
+        return ("EXTRACTION DEFECT",
+                "a place name with something else stuck to it (a rate type, a "
+                "footnote marker) -- fix the profile and re-extract, do not map it")
+
+    return ("PLACE NAME",
+            "a city, not a port. Mapping it to the port it sails from DISCARDS "
+            "the origin that prices the pre-carriage -- see docs/rate-intake.md "
+            "section 7c item 2 before deciding")
+
+
+def cmd_unmapped(rows: list[dict]) -> int:
+    """Which forwarder, which file, and what the cell actually held."""
+    skipped = unmapped_lanes(rows)
+    if not skipped:
+        print("every live row has a lane_key")
+        return 0
+
+    by_source: dict[tuple, list[dict]] = collections.defaultdict(list)
+    for r in skipped:
+        by_source[(r.get("carrier_id", "?"), r.get("entity_id", "?"),
+                   r.get("_file", "?"))].append(r)
+
+    print(f"{len(skipped)} row(s) with no lane_key, across "
+          f"{len(by_source)} source(s).\n")
+
+    for (carrier, entity, source) in sorted(by_source):
+        members = by_source[(carrier, entity, source)]
+        print(f"{carrier} / {entity}   {len(members)} row(s)   {source}")
+
+        values: dict[tuple, int] = collections.Counter()
+        for r in members:
+            for field in PLACE_FIELDS:
+                v = r.get(field)
+                if v not in (None, "") and not isinstance(v, (list, dict)):
+                    values[(field, str(v), str(r.get("service", "")))] += 1
+
+        kinds: dict[tuple, list] = collections.defaultdict(list)
+        for (field, value, service), n in values.items():
+            kinds[classify_place(value, service)].append((field, value, n))
+
+        for (kind, advice) in sorted(kinds):
+            print(f"\n  {kind}: {advice}")
+            for field, value, n in sorted(kinds[(kind, advice)],
+                                          key=lambda x: (-x[2], x[1]))[:12]:
+                print(f"      {n:>5} rows   {field} = {value!r}")
+            extra = len(kinds[(kind, advice)]) - 12
+            if extra > 0:
+                print(f"            ... and {extra} more distinct value(s)")
+
+        # The broken code is often only inside a composite id, never written to
+        # a place field of its own. Without this a reviewer is told rows are
+        # unmapped and given nothing to go and look at.
+        composites = sorted({str(r.get(f)) for f in COMPOSITE_FIELDS
+                             for r in members if r.get(f)})
+        if composites:
+            print(f"\n  row identity, for finding these in the source "
+                  f"({len(composites)} distinct):")
+            for c in composites[:6]:
+                print(f"            {c}")
+            if len(composites) > 6:
+                print(f"            ... and {len(composites) - 6} more")
+        print()
+
+    print("These rows are NOT counted in `conflicts`: an unmapped lane cannot be "
+          "compared.\nResolve them before reading any overlap number.")
+    return 1
 
 
 def row_label(row: dict) -> str:
@@ -422,6 +544,8 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("list", help="what has been extracted, by carrier")
+    sub.add_parser("unmapped", help="rows with no lane_key: which forwarder, "
+                                    "which file, what the cell held")
     p_con = sub.add_parser("conflicts", help="overlapping validity on the same key")
     p_con.add_argument("--explain", action="store_true",
                        help="group overlaps by what tells the two rows apart")
@@ -447,6 +571,8 @@ def main() -> int:
         return cmd_seen(rows, args.file)
     if args.cmd == "covers":
         return cmd_covers(rows, args)
+    if args.cmd == "unmapped":
+        return cmd_unmapped(rows)
     if args.cmd == "conflicts":
         return cmd_conflicts(rows, explain=getattr(args, "explain", False))
     return 2
