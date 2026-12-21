@@ -361,6 +361,7 @@ python tools/review_rates.py supersede --file <旧文件> \
 ```bash
 python tools/rate_inventory.py seen <文件>        # 这份文件抽过没有
 python tools/rate_inventory.py list               # 已经抽到了哪些航线
+python tools/rate_inventory.py unmapped           # 哪一家、哪个文件、单元格里是什么
 python tools/rate_inventory.py conflicts          # 有效期重叠（会让发票无法定位）
 python tools/rate_inventory.py covers --carrier acme --entity acme_hk \
     --service FCL --lane CNSHA-NLRTM --date 2026-11-05
@@ -400,7 +401,26 @@ Bristol-UK 和 Dublin-IE 撞在一起,一个没映射的目的港能让整张卡
 **注意**:如果抽取把箱型嵌在 `charges[].container_rates` 或 `container_rates[]`
 里,一行承载全部箱型,那就**没有这个问题**——这种结构本身是对的。
 
-### 7d. 读 `--explain` 的输出
+### 7d. 先查未映射的航线
+
+`unmapped` 回答的是「这是哪一家货代的什么数据」:按**货代 + 文件**分组,把行收敛成
+不同的取值,并逐个分类。分类是必要的,因为这四类的处理完全不同:
+
+| 分类 | 含义 | 处理 |
+|---|---|---|
+| `ALREADY VALID` | 这一端的代码本来就是对的 | **不是卡住这些行的原因** —— 去看航线的另一端 |
+| `LOOSE CODE` | 真实代码写得不规范(`NSA` 之于 `INNSA`) | 安全:同一个地方,改写法 |
+| `PLACE NAME` | 城市,不是港口 | **危险** —— 折叠成它所出的港会丢掉决定拖车价的起运地,见 §7c ② |
+| `EXTRACTION DEFECT` | 单元格里根本没有地点,或地点被别的东西污染(`Shanghai(Fixed)`、`0`) | 修 profile 重抽,映射解决不了 |
+
+`ALREADY VALID` 这一类必须单独报出来:一行可能因为**目的港**没映射而卡住,而它的
+**起运港**完全正常。把正常的那一端也报成问题,会让审核去错的字段里找。
+
+末尾的 **row identity** 是给人去源工作簿里定位用的 —— 出问题的代码常常只存在于
+`unique_lane_id` 这类复合标识里,从来没有被写进独立的地点字段。没有这一段,
+审核只会被告知「有行没映射」,却没有任何东西可查。
+
+### 7e. 读 `conflicts --explain` 的输出
 
 ```bash
 python tools/rate_inventory.py conflicts --explain
