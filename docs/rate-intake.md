@@ -452,7 +452,36 @@ Bristol-UK 和 Dublin-IE 撞在一起,一个没映射的目的港能让整张卡
 `unique_lane_id` 这类复合标识里,从来没有被写进独立的地点字段。没有这一段,
 审核只会被告知「有行没映射」,却没有任何东西可查。
 
-### 7f. 读 `conflicts --explain` 的输出
+### 7f. 映射不规范代码
+
+```bash
+python tools/map_lanes.py list --out map.yaml
+# 填好 map.yaml 里每个代码的完整代码,然后:
+python tools/map_lanes.py apply --mapping map.yaml --reviewer <你> --yes
+```
+
+`list` 把未映射行里的不规范代码收敛成几个,并把**每个代码出现的航线列在它旁边** ——
+国家从那里读,人一眼看到。九个真实来源上,18 行收敛成 5 个代码。
+
+**国家刻意不自动推断。** 它确实在 `unique_lane_id` 里,但那个字符串的格式不稳
+(收货人名里有连字符,地名里有空格),解析错了会**静默地**把费率挂到错误的港口。
+一个代码人批一次,5 个决策,走已有的 maker-checker。
+
+`apply` 有两条拒绝规则,都是防静默误挂:
+
+| 拒绝 | 例 | 为什么 |
+|---|---|---|
+| 目标不以源代码结尾 | `NSA: CNSHA` | 这不是补国家前缀,是**把货挂到另一个地方**(那瓦西瓦 → 上海)。之后没有任何检查能发现 |
+| 源不是 `list` 报过的不规范代码 | `Wuxi: CNSHA` | 城市折叠成港口会丢掉决定拖车价的起运地 —— 那是 §7c ② 的模型决策,不在这里做 |
+
+合法的展开**必须保留原代码**:`NSA → INNSA`、`SIN → SGSIN`。每次替换都记在行的
+`provenance.lane_mappings` 里(原值、新值、谁批的、哪天),因为过去的裁决必须能追溯到
+它当时依据的那些行。
+
+两端都有效之后,`lane_key` 用 `calc/lanes.normalize_lane` 重建 —— 和抽取侧、发票侧
+同一个函数。仍然建不出来的行会逐条说明原因,最常见的是**门到门航线根本没有港口可映射**。
+
+### 7g. 读 `conflicts --explain` 的输出
 
 ```bash
 python tools/rate_inventory.py conflicts --explain
