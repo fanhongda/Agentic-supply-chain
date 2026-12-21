@@ -68,8 +68,9 @@ edited file is correctly treated as new.
 
 | Result | What to do |
 |---|---|
-| `ALREADY EXTRACTED` | **Stop and say so.** Do not extract again. If the user believes this is a renewal, the validity period will differ — ask them to confirm which, because a renewal is new rows plus a supersede, not a re-run |
 | `NOT SEEN` | Carry on |
+| `ALREADY EXTRACTED`, rules current | **Stop and say so.** Re-extracting gains nothing and duplicates rows. If the user believes this is a renewal, its validity period will differ — a renewal is new rows plus a supersede, not a re-run |
+| `ALREADY EXTRACTED`, rules moved on | **Re-extract.** The command says so when it applies. Write to a **new** draft file and tell the user to supersede the old one; the extraction rules having grown means remarks left `unparsed` before may now be typeable, and an unparsed remark leaves its rate unenforceable |
 
 Then read `references/document-types.md` and classify before extracting anything. What you
 extract, and the `precedence` you assign, both depend on the answer.
@@ -168,6 +169,7 @@ Not optional, and not a paraphrase:
 | `source_page` | Page number |
 | `source_text` | The **verbatim** fragment the figure came from. Copy it; do not tidy it |
 | `extracted_by` | Model identifier and timestamp |
+| `ruleset_version` | Output of `python calc/ruleset.py`. Without it nobody can tell later whether a row predates a rule change |
 | `extraction_confidence` | Your own honest assessment per row |
 
 `source_text` is the most useful field in the store. It lets a reviewer check without

@@ -42,6 +42,7 @@ cannot be submitted.
     extracted_by: <model id>
     extracted_at: "2026-12-02T09:14:00Z"
     extraction_confidence: high      # high | medium | low
+    ruleset_version: <from `python calc/ruleset.py`>
 
   flags: []                          # see below
 ```

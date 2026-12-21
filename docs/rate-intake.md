@@ -264,6 +264,46 @@ python tools/review_rates.py approve --reviewer <你的名字> --clean --yes
 
 ---
 
+## 7a. 规则变了，已经抽过的要重抽吗
+
+文档哈希回答「是不是同一份文件」，但项目在动的时候真正要问的是
+**「这是不是用现在这套规则抽的」**。两者不同，混为一谈的代价很具体：
+
+> 条件类型表从 18 个扩到 25 个之后，之前抽的行里那些备注仍然是 `unparsed`，
+> 而 `unparsed` 会让费率**不可主张超收**。那些行能通过审核，却仍然打不了争议。
+
+所以抽取时记录 `ruleset_version`（见 `calc/ruleset.py`），`seen` 据此区分两种情况：
+
+```bash
+python tools/rate_inventory.py seen <文件>
+```
+
+| 结果 | 含义 |
+|---|---|
+| `NOT SEEN` | 没抽过，正常抽 |
+| `ALREADY EXTRACTED`，规则未变 | 重抽毫无收益，别抽 |
+| `ALREADY EXTRACTED`，**规则已变** | **值得重抽**，命令会直接这么说 |
+
+ruleset 版本是这几样东西的指纹：条件类型表、`config/contract-defaults.yaml`、
+以及 librarian 的 SKILL.md 与各 reference。任何会改变抽取输出的规则变更都会让它变，
+从而让之前的抽取显示为过期——这正是想要的。
+
+> 换行符不影响版本号，否则 Windows 检出和 Linux 检出会被判成两套规则。
+
+### 重抽的正确流程
+
+```bash
+# 1. 抽到一个新的 draft 文件（不要覆盖旧的）
+# 2. 把旧文件的行置为 superseded
+python tools/review_rates.py supersede --file <旧文件> \
+    --reviewer <你> --reason "superseded by re-extraction" --yes
+```
+
+**置为 superseded 而不是删除。** 定位是按运单日期读的，上个月做出的某个核对结论
+必须仍然能追溯到当时依据的那些行。删掉它们，过去的审计就解释不清了。
+
+---
+
 ## 7b. 怎么知道某条航线抽过没有
 
 三个不同的问题，不要混：
