@@ -309,6 +309,105 @@ def cmd_unmapped(rows: list[dict]) -> int:
     return 1
 
 
+# Legal-form tokens. Stripped only to decide whether two ids NAME THE SAME
+# COMPANY -- never to rewrite an id. "international", "group" and "holdings"
+# are deliberately absent: they are part of a name, not a legal form, and
+# stripping them would merge companies that are genuinely different.
+LEGAL_FORMS = {
+    "ltd", "limited", "llc", "inc", "incorporated", "corp", "corporation",
+    "co", "company", "plc", "pte", "pvt", "private", "gmbh", "ag", "sa", "sas",
+    "bv", "nv", "sdn", "bhd", "kk", "srl", "spa", "ab", "oy", "oyj", "aps",
+    "pty", "lp", "llp", "kg",
+}
+
+
+def entity_core(entity_id: str) -> str:
+    """The company an id names, with legal-form tokens removed."""
+    tokens = re.split(r"[^a-z0-9]+", str(entity_id).lower())
+    return " ".join(t for t in tokens if t and t not in LEGAL_FORMS)
+
+
+def _near(a: str, b: str) -> bool:
+    """True when one edit separates a from b."""
+    if abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) > len(b):
+        a, b = b, a
+    for i in range(len(b)):                       # b with one character dropped
+        if a == b[:i] + b[i + 1:]:
+            return True
+    return a == b or (len(a) == len(b) and
+                      sum(x != y for x, y in zip(a, b)) == 1)
+
+
+# Below this, edit distance says nothing: every two-letter string is one edit
+# from dozens of others, so "hk" (Hong Kong) reads as a typo for "kk".
+MIN_TYPO_LENGTH = 3
+
+
+def suffix_typos(entity_id: str) -> list[str]:
+    """Tokens one edit away from a legal form, e.g. 'ltrd' for 'ltd'.
+
+    Only for an id that carries no valid legal form. One that already reads
+    "pte ltd" is not missing one, so a later token near a form -- "eas" beside
+    "sas" -- is a business unit, not a misspelling. Without that test the check
+    reports a company's own divisions as typos.
+    """
+    tokens = [t for t in re.split(r"[^a-z0-9]+", str(entity_id).lower()) if t]
+    if any(t in LEGAL_FORMS for t in tokens):
+        return []
+    return [t for t in tokens
+            if len(t) >= MIN_TYPO_LENGTH
+            and any(_near(t, f) for f in LEGAL_FORMS
+                    if len(f) >= MIN_TYPO_LENGTH)]
+
+
+def cmd_entities(rows: list[dict]) -> int:
+    """Entity ids that probably name one company written several ways.
+
+    entity_id is an exact-match dimension in calc/resolution.py, so two
+    spellings are two companies. Rates filed under one are invisible to an
+    invoice billed under the other, and -- worse -- the same lane under both
+    spellings is never seen as a conflict, because the rows do not share a key.
+    That is how two different prices for one lane survive every check.
+    """
+    seen: dict[str, set] = collections.defaultdict(set)
+    carriers: dict[str, set] = collections.defaultdict(set)
+    counts: collections.Counter = collections.Counter()
+    for r in rows:
+        eid = r.get("entity_id")
+        if not eid:
+            continue
+        seen[entity_core(eid)].add(str(eid))
+        carriers[str(eid)].add(str(r.get("carrier_id", "?")))
+        counts[str(eid)] += 1
+
+    split = {core: ids for core, ids in seen.items() if len(ids) > 1}
+    typos = sorted({eid for eid in counts if suffix_typos(eid)})
+
+    if not split and not typos:
+        print(f"{len(counts)} entity id(s), no duplicate spellings found")
+        return 0
+
+    for core, ids in sorted(split.items()):
+        print(f"SPLIT ENTITY: {len(ids)} spellings of {core!r}")
+        for eid in sorted(ids):
+            print(f"      {counts[eid]:>5} rows   {eid}   "
+                  f"[{', '.join(sorted(carriers[eid]))}]")
+        print("      entity_id is matched exactly, so these are different "
+              "companies to\n      resolution. Pick one spelling and supersede "
+              "the rows under the others.\n")
+
+    for eid in typos:
+        print(f"SUFFIX TYPO: {eid}   ({', '.join(suffix_typos(eid))})")
+        print(f"      {counts[eid]:>5} rows. One character from a real legal "
+              "form, and this id carries\n      no valid one. If it is a "
+              "misspelling, an invoice will spell it correctly\n      and match "
+              "nothing.\n")
+
+    return 1
+
+
 def row_label(row: dict) -> str:
     """Something a reviewer can find the row by.
 
@@ -544,6 +643,8 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("list", help="what has been extracted, by carrier")
+    sub.add_parser("entities", help="entity ids that name one company "
+                                    "written several ways")
     sub.add_parser("unmapped", help="rows with no lane_key: which forwarder, "
                                     "which file, what the cell held")
     p_con = sub.add_parser("conflicts", help="overlapping validity on the same key")
@@ -571,6 +672,8 @@ def main() -> int:
         return cmd_seen(rows, args.file)
     if args.cmd == "covers":
         return cmd_covers(rows, args)
+    if args.cmd == "entities":
+        return cmd_entities(rows)
     if args.cmd == "unmapped":
         return cmd_unmapped(rows)
     if args.cmd == "conflicts":

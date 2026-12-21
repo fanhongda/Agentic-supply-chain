@@ -302,3 +302,45 @@ def test_unmapped_report_is_clean_when_every_lane_mapped():
 
 def test_unmapped_report_is_non_zero_when_rows_are_unmapped():
     assert RI.cmd_unmapped([row(rate_card_id="a", lane_key="")]) == 1
+
+
+# --- one company written several ways -----------------------------------------
+
+def test_two_legal_form_spellings_are_one_company():
+    assert (RI.entity_core("jci_johnson_controls_india_private_limited")
+            == RI.entity_core("jci_johnson_controls_india_pvt_ltd"))
+
+
+def test_name_words_are_not_stripped_as_legal_forms():
+    """Stripping 'international' or 'group' would merge genuinely different
+    companies, which is worse than missing a duplicate."""
+    assert RI.entity_core("expeditors_international") == "expeditors international"
+    assert RI.entity_core("acme_group") != RI.entity_core("acme_holdings")
+
+
+def test_the_same_entity_under_two_carriers_is_not_a_split():
+    rows = [row(rate_card_id="a", carrier_id="dgf", entity_id="acme_pvt_ltd"),
+            row(rate_card_id="b", carrier_id="expeditors", entity_id="acme_pvt_ltd")]
+    assert RI.cmd_entities(rows) == 0
+
+
+def test_a_split_entity_is_reported():
+    rows = [row(rate_card_id="a", entity_id="acme_pvt_ltd"),
+            row(rate_card_id="b", entity_id="acme_private_limited")]
+    assert RI.cmd_entities(rows) == 1
+
+
+def test_a_mangled_legal_form_is_a_typo():
+    assert RI.suffix_typos("jci_thorn_security_hk_ltrd") == ["ltrd"]
+
+
+def test_a_business_unit_beside_a_valid_legal_form_is_not_a_typo():
+    """'eas' is one edit from 'sas', but this id already reads 'pte ltd', so
+    it is not missing a legal form and 'eas' is a division."""
+    assert RI.suffix_typos("jci_tepg_pte_ltd_vst_eas") == []
+
+
+def test_two_letter_tokens_are_never_typos():
+    """Every two-letter string is one edit from many others: 'hk' would read
+    as a misspelling of the Japanese form 'kk'."""
+    assert RI.suffix_typos("jci_thorn_security_hk") == []
