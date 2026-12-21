@@ -26,6 +26,9 @@ import sys
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+
+import draft_store as DS  # noqa: E402
 sys.path.insert(0, str(ROOT / "calc"))
 
 import conditions as C  # noqa: E402
@@ -38,18 +41,12 @@ class RetypeError(Exception):
 
 
 def load_files(directory: pathlib.Path) -> dict[pathlib.Path, dict]:
-    if not directory.is_dir():
-        raise RetypeError(f"no draft directory at {directory}")
-    out = {}
-    for path in sorted(directory.rglob("*.y*ml")):
-        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
-        if isinstance(doc, list):
-            doc = {"rows": doc}
-        if isinstance(doc, dict) and isinstance(doc.get("rows"), list):
-            out[path] = doc
-    if not out:
-        raise RetypeError(f"no draft files with a rows: list under {directory}")
-    return out
+    """Draft rows by file. Reads yaml, json, jsonl and csv -- see draft_store."""
+    try:
+        return {path: {"rows": rows}
+                for path, rows in DS.discover(directory).items()}
+    except DS.DraftStoreError as exc:
+        raise RetypeError(str(exc)) from exc
 
 
 def unparsed_in(row: dict):
@@ -175,9 +172,13 @@ def cmd_apply(files, args) -> int:
         print("\nnothing written — add --yes to apply")
         return 0
 
+    unwritable = [p for p in files if not DS.writable(p)]
+    if unwritable:
+        print(f"REFUSED: cannot write back to {unwritable[0].name}; re-emit the "
+              "extraction as .jsonl and work from that.", file=sys.stderr)
+        return 2
     for path, doc in files.items():
-        path.write_text(yaml.dump(doc, sort_keys=False, allow_unicode=True,
-                                  width=10_000), encoding="utf-8")
+        DS.write(path, doc["rows"])
     print(f"\nupdated {changed_rows} rows")
     return 0
 
