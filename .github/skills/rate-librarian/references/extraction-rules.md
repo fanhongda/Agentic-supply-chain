@@ -77,6 +77,25 @@ Checks:
 
 ## 5. Divisor, increment, aggregation
 
+**These apply to air and express only.** Before flagging one as missing, check the
+service actually has it:
+
+| Service | Chargeable basis | Divisor? | Increment? | Aggregation? |
+|---|---|---|---|---|
+| AIR, EXPRESS | chargeable weight | yes | yes | yes |
+| Sea LCL | CBM, or weight-or-measure | **no** | CBM rounding, if stated | arguable |
+| Sea FCL | per container | **no** | **no** | **no** |
+
+Flagging `missing_divisor` on an LCL or FCL row is a **mis-flag**: there is no length
+× width × height to divide, so the reviewer is handed a question with no answer. The
+review tool now reports these separately rather than blocking on them, but the right
+place to fix it is here — do not emit the flag for a service that has no such parameter.
+
+For LCL the parameter that *can* be missing is the weight-or-measure basis
+(`missing_wm_parameters`), not a divisor.
+
+
+
 Three contract parameters the auditor **cannot default**:
 
 | Parameter | Typical | Note |

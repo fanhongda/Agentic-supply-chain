@@ -60,7 +60,9 @@ def test_the_submitter_check_ignores_case_and_padding(tmp_path):
 
 
 def test_a_blocking_flag_stops_approval(tmp_path):
-    d = make(tmp_path, [row(flags=["missing_divisor"])])
+    # lane_unmapped, not missing_divisor: the latter depends on the service, so
+    # it would make this test about the defaults layer rather than the gate.
+    d = make(tmp_path, [row(flags=["lane_unmapped"])])
     assert RR.cmd_approve(RR.load_files(d), args()) == 2
     assert reload_rows(d)[0]["status"] == "draft"
 
@@ -224,3 +226,48 @@ def test_defaults_are_surfaced_to_the_reviewer(tmp_path):
     d = make(tmp_path, [row(service="AIR", flags=["missing_divisor"])])
     counted = RR.covered_by_default(RR.load_files(d))
     assert ("AIR", "divisor", 6000, "high") in counted
+
+
+# --- mis-flags, as distinct from decisions ------------------------------------
+
+def test_a_parameter_the_service_lacks_does_not_block(tmp_path):
+    """LCL has no volumetric divisor, so missing_divisor there is a mis-flag."""
+    d = make(tmp_path, [row(service="LCL", flags=["missing_divisor"])])
+    assert RR.cmd_approve(RR.load_files(d), args()) == 0
+    assert reload_rows(d)[0]["status"] == "approved"
+
+
+def test_a_mis_flag_is_reported_rather_than_ignored(tmp_path):
+    """Silently dropping it would hide a fault in the extraction."""
+    d = make(tmp_path, [row(service="LCL", flags=["missing_divisor"])])
+    assert RR.misflagged(reload_rows(d)[0]) == ["missing_divisor"]
+
+
+def test_the_same_flag_on_air_is_a_real_default_not_a_mis_flag(tmp_path):
+    d = make(tmp_path, [row(service="AIR", flags=["missing_divisor"])])
+    assert RR.misflagged(reload_rows(d)[0]) == []
+    assert ("AIR", "divisor", 6000, "high") in RR.covered_by_default(RR.load_files(d))
+
+
+def test_a_mis_flag_is_not_counted_as_a_default(tmp_path):
+    """It has no value to show, so reporting it as a filled default would print
+    'divisor = None' and mean nothing."""
+    d = make(tmp_path, [row(service="LCL", flags=["missing_divisor"])])
+    assert RR.covered_by_default(RR.load_files(d)) == {}
+
+
+def test_the_sample_shows_the_row_not_an_unrelated_fragment():
+    """source_text on a missing_divisor row held port codes, which say nothing
+    about a missing divisor."""
+    r = row(service="AIR", flags=["missing_divisor"])
+    r["provenance"] = {"source_text": "Quoted Origin Port Code: 0"}
+    sample = RR.sample_for("missing_divisor", r)
+    assert "rc-1" in sample
+    assert "Quoted Origin Port Code" not in sample
+
+
+def test_the_sample_shows_the_text_when_the_text_is_the_subject():
+    r = row(flags=["zero_ambiguous"])
+    r["conditions"] = [{"type": "unparsed",
+                        "source_text": "service out of scope, we input as 0"}]
+    assert "out of scope" in RR.sample_for("zero_ambiguous", r)
