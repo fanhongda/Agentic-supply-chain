@@ -361,6 +361,7 @@ python tools/review_rates.py supersede --file <旧文件> \
 ```bash
 python tools/rate_inventory.py seen <文件>        # 这份文件抽过没有
 python tools/rate_inventory.py list               # 已经抽到了哪些航线
+python tools/rate_inventory.py entities           # 同一家公司被写成了几种拼法
 python tools/rate_inventory.py unmapped           # 哪一家、哪个文件、单元格里是什么
 python tools/rate_inventory.py conflicts          # 有效期重叠（会让发票无法定位）
 python tools/rate_inventory.py covers --carrier acme --entity acme_hk \
@@ -401,7 +402,30 @@ Bristol-UK 和 Dublin-IE 撞在一起,一个没映射的目的港能让整张卡
 **注意**:如果抽取把箱型嵌在 `charges[].container_rates` 或 `container_rates[]`
 里,一行承载全部箱型,那就**没有这个问题**——这种结构本身是对的。
 
-### 7d. 先查未映射的航线
+### 7d. 先查实体拼法 —— 比航线映射更严重
+
+`entity_id` 在 `calc/resolution.py` 里是**精确匹配**维度。所以
+`jci_johnson_controls_india_private_limited` 和
+`jci_johnson_controls_india_pvt_ltd` 是**两家不同的公司**,哪怕它们在同一个文件里。
+后果有两层:
+
+1. 以一种拼法开出的发票,**看不见**另一种拼法下的费率 —— 升级,但至少是可见的失败。
+2. 更糟:**同一条航线在两种拼法下各存一份,永远不会被认定为冲突**,因为两行不共享
+   定位键。两个不同的价格就这样躲过了每一道检查 —— 这不会升级,会直接给出错误裁决。
+
+`entities` 把法律形式词(`ltd`/`limited`、`pvt`/`private`、`pte`、`gmbh` …)剥掉之后
+比对,相同的就报出来。**`international`、`group`、`holdings` 故意不剥** —— 它们是
+名字的一部分而非法律形式,剥掉会把本来就不同的公司合并,那比漏报更糟。
+
+同一个实体挂在**两家货代**下是正常的(同一个收货人,不同货代),不会报。
+
+它还报一类**法律形式错字**:`jci_thorn_security_hk_ltrd` 里的 `ltrd`。只在这个 id
+**本身不含任何合法法律形式**时才查 —— 已经写了 `pte ltd` 的 id 不缺一个,所以它后面
+那个离 `sas` 只差一个字母的 `eas` 是业务单元,不是错字。没有这个前提,这项检查会把
+公司自己的部门全报成错字。两字母 token 一律不查:每个两字母串都离一堆其他串只差一个
+编辑,`hk`(香港)会被读成 `kk` 的错字。
+
+### 7e. 再查未映射的航线
 
 `unmapped` 回答的是「这是哪一家货代的什么数据」:按**货代 + 文件**分组,把行收敛成
 不同的取值,并逐个分类。分类是必要的,因为这四类的处理完全不同:
@@ -416,11 +440,19 @@ Bristol-UK 和 Dublin-IE 撞在一起,一个没映射的目的港能让整张卡
 `ALREADY VALID` 这一类必须单独报出来:一行可能因为**目的港**没映射而卡住,而它的
 **起运港**完全正常。把正常的那一端也报成问题,会让审核去错的字段里找。
 
+**地点字段是从数据里发现的,不是写死的列表。** 每家货代的抽取给它们起的名字都不同
+(这里是 `quoted_origin_port_code`,那里可能是 `origin_port_code` 或
+`port_of_loading`),而一个写死的列表会对它不认识的字段**静默地报「没有地点数据」**
+—— 这在输出里和「抽取确实没写港口」长得一模一样,把后者读成前者,就会去怪一个本来
+正常的 profile。所以:按字段名里的词(`port`、`origin`、`pol`、`city` …)判断,
+并且**一个地点字段都没发现时,把这些行实际携带的标量字段打出来**,让人去源表核对,
+而不是被告知「没有港口」。
+
 末尾的 **row identity** 是给人去源工作簿里定位用的 —— 出问题的代码常常只存在于
 `unique_lane_id` 这类复合标识里,从来没有被写进独立的地点字段。没有这一段,
 审核只会被告知「有行没映射」,却没有任何东西可查。
 
-### 7e. 读 `conflicts --explain` 的输出
+### 7f. 读 `conflicts --explain` 的输出
 
 ```bash
 python tools/rate_inventory.py conflicts --explain

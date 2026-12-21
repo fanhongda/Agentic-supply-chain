@@ -292,7 +292,7 @@ def test_junk_and_contaminated_cells_are_extraction_defects_not_mappings():
 def test_composite_ids_are_not_classified_as_places():
     """unique_lane_id is row identity. Classifying it reported every row as
     malformed and buried the one field that was."""
-    assert "unique_lane_id" not in RI.PLACE_FIELDS
+    assert not RI.is_place_field("unique_lane_id")
     assert "unique_lane_id" in RI.COMPOSITE_FIELDS
 
 
@@ -302,3 +302,81 @@ def test_unmapped_report_is_clean_when_every_lane_mapped():
 
 def test_unmapped_report_is_non_zero_when_rows_are_unmapped():
     assert RI.cmd_unmapped([row(rate_card_id="a", lane_key="")]) == 1
+
+
+# --- one company written several ways -----------------------------------------
+
+def test_two_legal_form_spellings_are_one_company():
+    assert (RI.entity_core("jci_johnson_controls_india_private_limited")
+            == RI.entity_core("jci_johnson_controls_india_pvt_ltd"))
+
+
+def test_name_words_are_not_stripped_as_legal_forms():
+    """Stripping 'international' or 'group' would merge genuinely different
+    companies, which is worse than missing a duplicate."""
+    assert RI.entity_core("expeditors_international") == "expeditors international"
+    assert RI.entity_core("acme_group") != RI.entity_core("acme_holdings")
+
+
+def test_the_same_entity_under_two_carriers_is_not_a_split():
+    rows = [row(rate_card_id="a", carrier_id="dgf", entity_id="acme_pvt_ltd"),
+            row(rate_card_id="b", carrier_id="expeditors", entity_id="acme_pvt_ltd")]
+    assert RI.cmd_entities(rows) == 0
+
+
+def test_a_split_entity_is_reported():
+    rows = [row(rate_card_id="a", entity_id="acme_pvt_ltd"),
+            row(rate_card_id="b", entity_id="acme_private_limited")]
+    assert RI.cmd_entities(rows) == 1
+
+
+def test_a_mangled_legal_form_is_a_typo():
+    assert RI.suffix_typos("jci_thorn_security_hk_ltrd") == ["ltrd"]
+
+
+def test_a_business_unit_beside_a_valid_legal_form_is_not_a_typo():
+    """'eas' is one edit from 'sas', but this id already reads 'pte ltd', so
+    it is not missing a legal form and 'eas' is a division."""
+    assert RI.suffix_typos("jci_tepg_pte_ltd_vst_eas") == []
+
+
+def test_two_letter_tokens_are_never_typos():
+    """Every two-letter string is one edit from many others: 'hk' would read
+    as a misspelling of the Japanese form 'kk'."""
+    assert RI.suffix_typos("jci_thorn_security_hk") == []
+
+
+# --- place fields are discovered, not listed ----------------------------------
+
+def test_unfamiliar_field_names_are_still_recognised_as_places():
+    """Every forwarder's extraction names these differently. A hardcoded list
+    reported "no place data" for the ones it did not know, which reads in the
+    output exactly like an extraction that wrote no port at all."""
+    for name in ("quoted_origin_port_code", "origin_port_code", "port_of_loading",
+                 "pol", "pod", "loading_port", "origin_city", "destination"):
+        assert RI.is_place_field(name), name
+
+
+def test_a_field_that_merely_contains_the_letters_is_not_a_place():
+    assert not RI.is_place_field("policy")
+    assert not RI.is_place_field("carrier_id")
+
+
+def test_composites_and_prices_are_never_place_fields():
+    assert not RI.is_place_field("unique_lane_id")
+    assert not RI.is_place_field("charges")
+
+
+def test_when_nothing_reads_as_a_place_the_real_fields_are_shown():
+    """Otherwise a reviewer is told there is no port and goes and rewrites a
+    profile that was working."""
+    rows = [{"gateway_node": "NSA", "shipping_point": "Lubbock",
+             "carrier_id": "expeditors", "service": "FCL"}]
+    assert RI.place_fields(rows) == []
+    assert RI.other_scalar_fields(rows) == ["gateway_node", "shipping_point"]
+
+
+def test_structural_fields_are_not_offered_as_leads():
+    rows = [{"carrier_id": "x", "entity_id": "y", "currency": "USD",
+             "gateway_node": "NSA"}]
+    assert RI.other_scalar_fields(rows) == ["gateway_node"]
