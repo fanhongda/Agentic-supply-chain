@@ -264,6 +264,86 @@ python tools/review_rates.py approve --reviewer <你的名字> --clean --yes
 
 ---
 
+## 7a. 规则变了，已经抽过的要重抽吗
+
+文档哈希回答「是不是同一份文件」，但项目在动的时候真正要问的是
+**「这是不是用现在这套规则抽的」**。两者不同，混为一谈的代价很具体：
+
+> 条件类型表从 18 个扩到 25 个之后，之前抽的行里那些备注仍然是 `unparsed`，
+> 而 `unparsed` 会让费率**不可主张超收**。那些行能通过审核，却仍然打不了争议。
+
+所以抽取时记录 `ruleset_version`（见 `calc/ruleset.py`），`seen` 据此区分两种情况：
+
+```bash
+python tools/rate_inventory.py seen <文件>
+```
+
+| 结果 | 含义 |
+|---|---|
+| `NOT SEEN` | 没抽过，正常抽 |
+| `ALREADY EXTRACTED`，规则未变 | 重抽毫无收益，别抽 |
+| `ALREADY EXTRACTED`，**规则已变** | **值得重抽**，命令会直接这么说 |
+
+ruleset 版本是这几样东西的指纹：条件类型表、`config/contract-defaults.yaml`、
+以及 librarian 的 SKILL.md 与各 reference。任何会改变抽取输出的规则变更都会让它变，
+从而让之前的抽取显示为过期——这正是想要的。
+
+> 换行符不影响版本号，否则 Windows 检出和 Linux 检出会被判成两套规则。
+
+### 先别急着整份重抽：多数情况只需要重新类型化备注
+
+条件类型表长大之后，已有行里的 `unparsed` 备注就能类型化了。但**备注原文已经在行上**
+（`source_text`），重读 Excel 既慢又多一次布局被读错的风险。
+
+而且这件事比看上去小得多：**备注是模板化的**。真实卡上 2,691 条 `unparsed` 只是
+**约 28 个不同字符串**。要判断的是那 28 个，不是 2,691 行。
+
+```bash
+# 1. 看有哪些不同的备注，并生成一份待填的映射骨架
+python tools/retype_remarks.py list --out mapping.yaml
+
+# 2. 填 mapping.yaml：把每个 unparsed 换成它真正表达的条件
+#    （可以交给 rate-librarian skill 做，它有完整类型表）
+
+# 3. 预演，确认无误再写入
+python tools/retype_remarks.py apply --mapping mapping.yaml
+python tools/retype_remarks.py apply --mapping mapping.yaml --yes
+```
+
+实测：1,637 行靠填 4 个字符串全部从**不可主张**变成**可主张**。
+
+工具会拒绝三类映射，因为在这个放大倍数下错误也会被放大上千倍：
+
+| 拒绝 | 原因 |
+|---|---|
+| 编造的条件类型 | 存进去就没有任何审计能求值它，**比留着 `unparsed` 更糟** —— 后者至少诚实地承认没人读过 |
+| 缺 `source_text` 的条件 | 争议时要原文引用给承运商 |
+| 空替换 | 静默丢弃备注正是整套设计要防的事 |
+
+留着 `unparsed` 是**合法答案**。有些备注（「详见附件三」）确实无法类型化，说出来比硬编好。
+
+### 什么时候才真的需要整份重抽
+
+| 情况 | 做法 |
+|---|---|
+| 只是条件类型表变了 | **重新类型化**（上面那节），不重抽 |
+| 布局解析规则变了、profile 改了、或怀疑当初读错了格子 | 整份重抽 |
+| 续签/修订的新文件 | 正常抽取，旧行按下面流程置 superseded |
+
+### 重抽的正确流程
+
+```bash
+# 1. 抽到一个新的 draft 文件（不要覆盖旧的）
+# 2. 把旧文件的行置为 superseded
+python tools/review_rates.py supersede --file <旧文件> \
+    --reviewer <你> --reason "superseded by re-extraction" --yes
+```
+
+**置为 superseded 而不是删除。** 定位是按运单日期读的，上个月做出的某个核对结论
+必须仍然能追溯到当时依据的那些行。删掉它们，过去的审计就解释不清了。
+
+---
+
 ## 7b. 怎么知道某条航线抽过没有
 
 三个不同的问题，不要混：

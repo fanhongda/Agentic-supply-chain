@@ -37,6 +37,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "calc"))
 
 import resolution as R  # noqa: E402
+import ruleset as RS  # noqa: E402
 
 DEFAULT_DIR = ROOT / "rate-drafts"
 
@@ -160,6 +161,16 @@ def cmd_list(rows: list[dict]) -> int:
     return 0
 
 
+def recorded_rulesets(rows: list[dict], digest: str) -> set:
+    """Ruleset versions recorded against this document, if any."""
+    out = set()
+    for r in rows:
+        prov = r.get("provenance") or {}
+        if str(prov.get("source_document_hash")) == digest:
+            out.add(prov.get("ruleset_version"))
+    return out
+
+
 def cmd_seen(rows: list[dict], target: pathlib.Path) -> int:
     if not target.is_file():
         print(f"no such file: {target}", file=sys.stderr)
@@ -167,12 +178,35 @@ def cmd_seen(rows: list[dict], target: pathlib.Path) -> int:
     h = file_hash(target)
     hits = seen_hashes(rows).get(h)
     print(f"sha256: {h[:16]}…")
-    if hits:
-        print(f"ALREADY EXTRACTED — recorded in: {', '.join(sorted(set(hits)))}")
-        print("Re-extracting would duplicate rows. Check whether this is a renewal "
-              "with a new validity period instead.")
+    if not hits:
+        print("NOT SEEN — no draft row records this document hash")
         return 0
-    print("NOT SEEN — no draft row records this document hash")
+
+    print(f"ALREADY EXTRACTED — recorded in: {', '.join(sorted(set(hits)))}")
+
+    # The document being the same does not mean the extraction is still current.
+    # A taxonomy that has grown since leaves earlier rows carrying unparsed
+    # remarks that are now typeable -- and an unparsed remark leaves its rate
+    # unenforceable, so those rows can be approved and still cannot support a
+    # dispute.
+    states = {RS.describe(v)["status"] for v in recorded_rulesets(rows, h)}
+    if states <= {"current"}:
+        print("Extracted under the rules in force now, so re-extracting gains "
+              "nothing. If this is a renewal, its validity period will differ — "
+              "that is new rows plus a supersede, not a re-run.")
+        return 0
+
+    print()
+    print("BUT the extraction rules have moved on since:")
+    for v in sorted(recorded_rulesets(rows, h), key=lambda x: str(x)):
+        print(f"  {RS.describe(v)['message']}")
+    print()
+    print("Re-extracting is worth it. The flow that keeps the store consistent:")
+    print("  1. extract again into a NEW draft file")
+    print("  2. python tools/review_rates.py supersede --file <old file> \\")
+    print("       --reviewer <you> --reason 'superseded by re-extraction' --yes")
+    print("Superseding rather than deleting keeps the audit trail: a past")
+    print("verdict must still be traceable to the rows it was made against.")
     return 0
 
 

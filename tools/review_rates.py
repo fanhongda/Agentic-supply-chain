@@ -327,6 +327,43 @@ def cmd_reject(files, args) -> int:
     return 0
 
 
+def cmd_supersede(files, args) -> int:
+    """Retire rows a re-extraction has replaced.
+
+    Superseded rather than deleted: resolution reads by shipment date, so a
+    verdict reached last month must still be traceable to the rows it was made
+    against. Deleting them makes past audits unexplainable.
+    """
+    if not args.reason:
+        print("REFUSED: superseding needs --reason.", file=sys.stderr)
+        return 2
+    picked = []
+    for path, i, row in rate_rows(files):
+        if row.get("status") == "superseded":
+            continue
+        if args.file and args.file not in str(path):
+            continue
+        if args.carrier and row.get("carrier_id") != args.carrier:
+            continue
+        picked.append(row)
+    if not picked:
+        print("no rows match those filters")
+        return 0
+    print(f"{len(picked)} rows would be superseded by {args.reviewer}: {args.reason}")
+    if not args.yes:
+        print("\nnothing written — add --yes to apply")
+        return 0
+    today = datetime.date.today().isoformat()
+    for row in picked:
+        row["status"] = "superseded"
+        row["reviewed_by"] = args.reviewer
+        row["reviewed_on"] = today
+        row["review_note"] = args.reason
+    save(files)
+    print(f"\nsuperseded {len(picked)} rows")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -351,6 +388,13 @@ def main() -> int:
             p.add_argument("--override-flag",
                            help="approve despite this one flag; needs --reason")
 
+    p = sub.add_parser("supersede", help="retire rows a re-extraction replaced")
+    p.add_argument("--reviewer", required=True)
+    p.add_argument("--file", help="substring of the draft file path")
+    p.add_argument("--carrier")
+    p.add_argument("--reason", required=True)
+    p.add_argument("--yes", action="store_true")
+
     args = ap.parse_args()
     try:
         files = load_files(args.dir)
@@ -366,6 +410,8 @@ def main() -> int:
         return cmd_approve(files, args)
     if args.cmd == "reject":
         return cmd_reject(files, args)
+    if args.cmd == "supersede":
+        return cmd_supersede(files, args)
     return 2
 
 
