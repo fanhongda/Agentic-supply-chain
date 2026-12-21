@@ -51,6 +51,25 @@ defaults:
       confidence: high
       why: "1 revenue ton = 1 CBM or 1000 kg, whichever is greater"
 
+# Parameters that have no meaning for a service at all. A flag asking for one
+# is a MIS-FLAG by the extraction, not a decision for a reviewer -- blocking on
+# it would hold the rows forever on a question with no answer.
+#
+# Distinct from never_default, which is a real parameter that must come from
+# the contract. Sea LCL has no volumetric divisor: it bills on CBM or on
+# weight-or-measure, and there is no length x width x height to divide.
+not_applicable:
+  LCL:
+    parameters: [divisor]
+    why: >
+      Sea LCL bills on CBM or on weight-or-measure. There is no volumetric
+      divisor, so a missing_divisor flag on an LCL row came from applying an
+      air or express concept where it does not belong.
+  FCL:
+    parameters: [divisor, increment_kg, aggregation]
+    why: >
+      FCL bills per container. None of the chargeable-weight parameters apply.
+
 # Services that must NEVER take a default. A wrong divisor here does not fail
 # loudly -- it misprices every shipment on the contract, quietly.
 never_default:

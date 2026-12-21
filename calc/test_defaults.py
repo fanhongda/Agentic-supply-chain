@@ -68,7 +68,11 @@ def test_an_unknown_service_gets_no_default():
 
 
 def test_sea_fcl_has_no_divisor_to_default():
-    assert D.blocks_approval("FCL", "divisor")
+    """And not because it is missing: FCL bills per container, so the parameter
+    does not exist. It must not block, and must not be silently defaulted."""
+    r = D.resolve_parameter("FCL", "divisor")
+    assert r["source"] == "not_applicable"
+    assert not D.blocks_approval("FCL", "divisor")
 
 
 # --- provenance in the report -------------------------------------------------
@@ -120,3 +124,54 @@ def test_no_service_both_defaults_and_refuses_a_parameter():
         defaulted = set((cfg.get("defaults") or {}).get(service, {})) - {"note"}
         overlap = defaulted & set(entry.get("parameters") or [])
         assert not overlap, f"{service} both defaults and refuses: {sorted(overlap)}"
+
+
+# --- parameters a service does not have --------------------------------------
+
+def test_sea_lcl_has_no_volumetric_divisor():
+    """LCL bills on CBM or weight-or-measure; there is no L x W x H to divide.
+    A missing_divisor flag there is a mis-flag, not a decision, and blocking on
+    it would hold the rows forever on a question with no answer."""
+    r = D.resolve_parameter("LCL", "divisor")
+    assert r["source"] == "not_applicable"
+    assert D.not_applicable("LCL", "divisor")
+    assert not D.blocks_approval("LCL", "divisor")
+
+
+def test_fcl_has_none_of_the_chargeable_weight_parameters():
+    for parameter in ("divisor", "increment_kg", "aggregation"):
+        assert D.not_applicable("FCL", parameter), parameter
+
+
+def test_lcl_still_needs_its_weight_or_measure_basis():
+    """Not applicable is narrow: LCL does have a W/M parameter, defaulted."""
+    assert not D.not_applicable("LCL", "wm_tonne_per_cbm")
+    assert D.resolve_parameter("LCL", "wm_tonne_per_cbm")["source"] == "default"
+
+
+def test_not_applicable_is_distinct_from_never_default():
+    """Express divisor is a real parameter that must come from the contract;
+    LCL divisor is not a parameter at all. Conflating them would either block
+    LCL forever or let an express divisor be guessed."""
+    assert D.resolve_parameter("EXPRESS", "divisor")["source"] == "missing"
+    assert D.resolve_parameter("LCL", "divisor")["source"] == "not_applicable"
+
+
+def test_a_not_applicable_parameter_reads_as_such():
+    text = D.describe(D.resolve_parameter("LCL", "divisor"), "divisor")
+    assert "does not apply" in text
+
+
+def test_no_service_is_both_not_applicable_and_defaulted():
+    cfg = D.load()
+    for service, entry in (cfg.get("not_applicable") or {}).items():
+        defaulted = set((cfg.get("defaults") or {}).get(service, {})) - {"note"}
+        overlap = defaulted & set(entry.get("parameters") or [])
+        assert not overlap, f"{service} both defaults and disclaims: {sorted(overlap)}"
+
+
+def test_every_not_applicable_entry_explains_itself():
+    cfg = D.load()
+    for service, entry in (cfg.get("not_applicable") or {}).items():
+        assert entry.get("why", "").strip(), f"{service} disclaims with no reason"
+        assert entry.get("parameters"), f"{service} names no parameters"

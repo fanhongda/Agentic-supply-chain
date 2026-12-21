@@ -116,6 +116,19 @@ def blocking_of(row: dict, config: dict | None = None) -> list[str]:
     return sorted(out)
 
 
+def misflagged(row: dict, config: dict | None = None) -> list[str]:
+    """Flags asking for a parameter this service does not have.
+
+    Sea LCL has no volumetric divisor and FCL bills per container, so a
+    missing_divisor flag there came from applying an air concept where it does
+    not belong. Blocking on it would hold the rows forever on a question with
+    no answer, and silently ignoring it would hide a fault in the extraction.
+    """
+    service = row.get("service") or ""
+    return sorted(f for f in flags_of(row)
+                  if (p := DEFAULTABLE.get(f)) and D.not_applicable(service, p, config))
+
+
 def save(files: dict[pathlib.Path, dict]) -> None:
     unwritable = [p for p in files if not DS.writable(p)]
     if unwritable:
@@ -182,11 +195,44 @@ def covered_by_default(files) -> collections.Counter:
         service = row.get("service") or ""
         for f in flags_of(row):
             parameter = DEFAULTABLE.get(f)
-            if parameter and not D.blocks_approval(service, parameter,
-                                                   row.get(parameter)):
-                r = D.resolve_parameter(service, parameter, row.get(parameter))
+            if not parameter:
+                continue
+            r = D.resolve_parameter(service, parameter, row.get(parameter))
+            # Only genuine defaults belong here. A not_applicable parameter is a
+            # mis-flag, reported separately, and has no value to show.
+            if r["source"] == "default":
                 out[(service, parameter, r["value"], r["confidence"])] += 1
     return out
+
+
+# Flags whose subject really is the remark text; for everything else the row's
+# identity is far more useful than whatever source_text happened to hold.
+TEXT_FLAGS = {"unparsed_remark", "zero_ambiguous", "currency_ambiguous",
+              "figure_unreadable"}
+
+
+def sample_for(flag: str, row: dict) -> str:
+    """One line a reviewer can act on.
+
+    Printing provenance.source_text for every flag was close to useless: on a
+    missing_divisor row it showed port codes, which say nothing about the
+    missing divisor. What a reviewer needs is which row, and for the flags whose
+    subject is text, the text.
+    """
+    rid = row.get("rate_card_id") or "?"
+    lane = row.get("lane_key") or "(lane unmapped)"
+    period = f"{row.get('effective_from','?')}..{row.get('effective_to','?')}"
+    identity = f"{rid}  {lane}  {period}"
+
+    if flag in TEXT_FLAGS:
+        text = (row.get("provenance") or {}).get("source_text") or ""
+        for cond in row.get("conditions") or []:
+            if isinstance(cond, dict) and cond.get("source_text"):
+                text = cond["source_text"]
+                break
+        if text:
+            return f"{identity}\n                   text: {str(text)[:76]}"
+    return identity
 
 
 def cmd_decisions(files) -> int:
@@ -212,16 +258,27 @@ def cmd_decisions(files) -> int:
     for (flag, service, carrier), rows in ordered:
         print(f"  {len(rows):>5} rows   {flag}")
         print(f"              {carrier} / {service} — {BLOCKING_FLAGS[flag]}")
-        sample = rows[0]
-        hint = (sample.get("provenance") or {}).get("source_text")
-        if hint:
-            print(f"              e.g. {str(hint)[:88]}")
+        print(f"              e.g. {sample_for(flag, rows[0])}")
         print()
 
     if clean:
         print(f"  {clean:>5} rows   carry no blocking flag and can be approved as a batch")
         print("              python tools/review_rates.py approve --reviewer <you> "
               "--clean --yes\n")
+
+    mis = collections.Counter()
+    for _, _, row in rate_rows(files):
+        if row.get("status") in TERMINAL:
+            continue
+        for f in misflagged(row):
+            mis[(row.get("service") or "-", f)] += 1
+    if mis:
+        print("Mis-flagged by the extraction — the parameter does not apply to "
+              "this service:")
+        for (service, flag), n in mis.most_common():
+            print(f"  {n:>5} rows   {service} {flag}")
+        print("  Not a decision for you. These do not block approval; the flag "
+              "itself\n  is the fault, and worth fixing in the extraction.\n")
 
     defaulted = covered_by_default(files)
     if defaulted:
