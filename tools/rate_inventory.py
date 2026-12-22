@@ -89,6 +89,7 @@ def to_rate_row(item: dict) -> R.RateRow:
         status=item.get("status", "draft"),
         domain=item.get("domain", "logistics"),
         quote_ref=item.get("quote_ref"),
+        origin_site_id=item.get("origin_site_id"),
     )
 
 
@@ -151,7 +152,7 @@ def present_dimensions(rows: list[dict]) -> list[str]:
 def conflict_key(item: dict, dimensions: list[str]) -> tuple:
     row = to_rate_row(item)
     base = (row.domain, row.carrier_id, row.entity_id, row.service,
-            row.lane_key, row.currency, row.precedence)
+            row.lane_key, row.origin_site_id or "", row.currency, row.precedence)
     return base + tuple(str(item.get(d) or "") for d in dimensions)
 
 

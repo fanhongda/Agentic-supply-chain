@@ -17,17 +17,18 @@ import hashlib
 from dataclasses import dataclass, field
 
 # Dimensions a rate row is keyed on. Order matters: see relax order below.
-MATCH_DIMENSIONS = ("carrier_id", "entity_id", "service", "lane_key", "currency")
+MATCH_DIMENSIONS = ("carrier_id", "entity_id", "service", "lane_key",
+                    "origin_site_id", "currency")
 
 # Which dimension to blame when the candidate set is empty. Relaxed one at a
 # time, in this order, because the earlier ones are the common operational
 # causes and make a more useful escalation message.
-RELAX_ORDER = ("shipment_date", "lane_key", "service", "currency")
+RELAX_ORDER = ("shipment_date", "lane_key", "origin_site_id", "service", "currency")
 
 GAP_REASONS = (
     "no_carrier_alias", "no_contract", "no_lane", "no_service", "no_currency",
     "no_rate_for_date", "ambiguous", "draft_only", "rate_conflict",
-    "no_surcharge_basis",
+    "no_surcharge_basis", "no_origin_site",
 )
 
 
@@ -45,6 +46,11 @@ class RateRow:
     status: str = "approved"     # draft | in_review | approved | superseded | expired | rejected
     domain: str = "logistics"
     quote_ref: str | None = None
+    # The site the cargo was picked up from, per design.md D1-6. None means the
+    # row is not priced by site, which is how every row written before sites
+    # existed stays resolvable. ORIGIN only: under CIF the seller's obligation
+    # ends at the destination port, so there is no destination door to key on.
+    origin_site_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -60,6 +66,11 @@ class Query:
     charge_type: str = "freight"
     carrier_id: str | None = field(default=None)   # filled by resolve_carrier
     entity_id: str | None = field(default=None)
+    # None means the invoice named no pickup site. It then matches only rows
+    # that are themselves unsited -- never a sited one, because choosing among
+    # Wuxi and Shanghai on an invoice that does not say would be the silent
+    # mispricing sites exist to prevent.
+    origin_site_id: str | None = field(default=None)
 
 
 # --- ResolveCarrier ------------------------------------------------------------
@@ -101,6 +112,7 @@ def _matches(row: RateRow, q: Query, ignore: str | None = None) -> bool:
         "entity_id": row.entity_id == q.entity_id,
         "service": row.service == q.service,
         "lane_key": row.lane_key == q.lane_key,
+        "origin_site_id": row.origin_site_id == q.origin_site_id,
         "currency": row.currency == q.currency,
         "shipment_date": _date_ok(row, q.shipment_date),
     }
@@ -173,6 +185,7 @@ def resolve_rate(q: Query, rows: list[RateRow]) -> dict:
             reason = {
                 "shipment_date": "no_rate_for_date",
                 "lane_key": "no_lane",
+                "origin_site_id": "no_origin_site",
                 "service": "no_service",
                 "currency": "no_currency",
             }[dim]
@@ -243,6 +256,7 @@ def gap_key(reason: str, q: Query) -> str:
         q.entity_id or normalize(q.entity_as_billed),
         q.service,
         q.lane_key,
+        q.origin_site_id or "",
         q.charge_type,
         q.shipment_date[:7],          # YYYY-MM
     )
@@ -262,6 +276,7 @@ OWNERS = {
     "no_surcharge_basis": ("rate_entry", 2),
     "no_contract": ("logistics_procurement", 3),
     "no_lane": ("logistics_procurement", 3),
+    "no_origin_site": ("rate_entry", 2),
     "no_service": ("logistics_procurement", 3),
     "no_currency": ("logistics_procurement", 3),
 }

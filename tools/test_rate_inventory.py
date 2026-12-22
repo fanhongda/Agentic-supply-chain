@@ -380,3 +380,17 @@ def test_structural_fields_are_not_offered_as_leads():
     rows = [{"carrier_id": "x", "entity_id": "y", "currency": "USD",
              "gateway_node": "NSA"}]
     assert RI.other_scalar_fields(rows) == ["gateway_node"]
+
+
+def test_two_pickup_sites_on_one_lane_are_not_a_conflict():
+    """Wuxi and Shanghai ship the same port pair at different pre-carriage.
+    Both are correct at once -- this is what made a lane overlap itself."""
+    rows = [row(rate_card_id="wuxi", origin_site_id="cn_wuxi_01"),
+            row(rate_card_id="shanghai", origin_site_id="cn_shanghai_01")]
+    assert RI.find_conflicts(rows) == []
+
+
+def test_the_same_pickup_site_twice_is_still_a_conflict():
+    rows = [row(rate_card_id="a", origin_site_id="cn_wuxi_01"),
+            row(rate_card_id="b", origin_site_id="cn_wuxi_01")]
+    assert len(RI.find_conflicts(rows)) == 1
