@@ -1,0 +1,84 @@
+# Site identity vectors.
+#
+# The contract side and the invoice side must resolve the same address to the
+# same site_id, or a rate filed under one site is invisible to an invoice that
+# names it differently. These vectors are what both implementations agree on.
+#
+# The registry below is the fixture every case runs against.
+
+registry:
+  sites:
+    - site_id: cn_wuxi_01
+      country: CN
+      aliases:
+        - Wuxi
+        - "No.5 Xinhua Road, Wuxi, Jiangsu"
+    - site_id: cn_shanghai_01
+      country: CN
+      aliases:
+        - "88 Pudong Avenue, Shanghai"
+        - Shanghai
+    - site_id: cn_shanghai_bonded
+      country: CN
+      aliases:
+        - "Shanghai (Bonded)"
+        - Shanghai
+    - site_id: gb_stockport_01
+      country: GB
+      aliases:
+        - Stockport
+        - "12 Mill St, Stockport"
+
+normalize:
+  - name: case and stray whitespace carry no identity
+    address: "   WUXI  "
+    expect: wuxi
+
+  - name: commas and full stops are noise
+    address: "No.5 Xinhua Road, Wuxi, Jiangsu"
+    expect: no 5 xinhua rd wuxi jiangsu
+
+  - name: the same address written loosely converges
+    address: "no 5   xinhua rd   wuxi  jiangsu"
+    expect: no 5 xinhua rd wuxi jiangsu
+
+  - name: road and rd are the same word
+    address: "12 Mill Street, Stockport"
+    expect: 12 mill st stockport
+
+  - name: brackets are identity, not noise
+    address: "Shanghai (Bonded)"
+    expect: shanghai (bonded)
+
+  - name: an abbreviation is only replaced as a whole word
+    address: "Broadstreet House"
+    expect: broadstreet house
+
+resolve:
+  - name: an exact alias resolves
+    address: Wuxi
+    expect: cn_wuxi_01
+
+  - name: a differently written address resolves to the same site
+    address: "NO 5 XINHUA RD,  WUXI, JIANGSU"
+    expect: cn_wuxi_01
+
+  - name: a bracketed qualifier picks the right site of two in one city
+    address: "Shanghai (Bonded)"
+    expect: cn_shanghai_bonded
+
+errors:
+  - name: an address no site claims is a gap, never a guess
+    address: Hangzhou
+    raises: SiteUnknown
+    message: no registered site
+
+  - name: an address two sites claim refuses rather than picks
+    address: Shanghai
+    raises: SiteAmbiguous
+    message: names 2 sites
+
+  - name: an empty address is not a site
+    address: "   "
+    raises: SiteUnknown
+    message: no address given

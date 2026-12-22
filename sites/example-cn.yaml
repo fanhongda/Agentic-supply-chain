@@ -1,0 +1,52 @@
+# Worked example. The place labels are the ones that actually appear on the
+# cards in this repo's fixtures; the street addresses are invented.
+#
+# Note the shape: the ADDRESS is the identity, and every other way that site
+# gets written is an alias of it. A site registry earns its keep by absorbing
+# the difference between how the rate card writes a place and how the invoice
+# writes it -- they are two documents produced by two parties, and they never
+# agree on punctuation, abbreviations or whether to print the postcode.
+
+sites:
+  - site_id: cn_wuxi_01
+    name: Wuxi plant
+    country: CN
+    serves_port: CNSHA
+    aliases:
+      - "No.5 Xinhua Road, Wuxi, Jiangsu"          # as the rate card writes it
+      - "NO 5 XINHUA RD, WUXI, JIANGSU 214000, CN" # as the invoice writes it
+      - Wuxi                                        # the city label older rows carry
+
+  - site_id: cn_shanghai_01
+    name: Shanghai plant
+    country: CN
+    serves_port: CNSHA
+    aliases:
+      - "88 Pudong Avenue, Shanghai"
+      - "88 PUDONG AVE., SHANGHAI 200120, CN"
+
+  - site_id: cn_shanghai_bonded
+    name: Shanghai bonded warehouse
+    country: CN
+    serves_port: CNSHA
+    aliases:
+      - "Waigaoqiao Free Trade Zone, Block 4, Shanghai"
+      - "WAIGAOQIAO FTZ BLK 4, SHANGHAI 200131, CN"
+      - "Shanghai (Bonded)"                         # the label older rows carry
+
+# Two things to read off the above.
+#
+# The bonded warehouse has its OWN address, so at address level it and the
+# plant are simply two different strings and resolve cleanly. The ambiguity
+# this module guards against is not a property of addresses -- it is what you
+# get when a place is identified by a city label instead, which is where the
+# current extraction sits until the address column is picked up.
+#
+# Which is why there is still no bare "Shanghai" alias here. Both Shanghai
+# sites could claim it, their pre-carriage differs, and an invoice that prints
+# only the city -- which invoices do -- would otherwise be priced against
+# whichever site happened to be registered for it, silently. Left out, such a
+# row is a gap somebody closes by asking which site was meant.
+#
+# "Wuxi" IS registered, because only one site claims it. The rule is not "never
+# register a city", it is "never register a string two sites answer to".

@@ -52,6 +52,18 @@ rows:
      effective_from: "2026-01-01", effective_to: "2026-12-31", precedence: 20,
      domain: warehouse}
 
+  # Two rates for ONE lane, told apart only by the site the cargo leaves from.
+  # Same carrier, entity, service, port pair and validity: before origin_site_id
+  # these were indistinguishable, and presented as a lane overlapping itself.
+  - {rate_card_id: rc-dgf-wuxi, carrier_id: dgf, entity_id: jci_in,
+     service: FCL, lane_key: CNSHA-INNSA, currency: USD,
+     origin_site_id: cn_wuxi_01,
+     effective_from: "2026-07-01", effective_to: "2026-12-31", precedence: 20}
+  - {rate_card_id: rc-dgf-shanghai, carrier_id: dgf, entity_id: jci_in,
+     service: FCL, lane_key: CNSHA-INNSA, currency: USD,
+     origin_site_id: cn_shanghai_01,
+     effective_from: "2026-07-01", effective_to: "2026-12-31", precedence: 20}
+
 resolve_carrier:
   - name: subsidiary name on the invoice maps to the contracted carrier
     carrier_as_billed: "DHL Express (Hong Kong) Limited"
@@ -144,6 +156,50 @@ resolve_rate:
             lane_key: WH-RTM-01, currency: EUR, shipment_date: "2026-11-05",
             domain: logistics}
     expect: {outcome: no_match}
+
+  # --- origin site (design.md D1-6) -------------------------------------------
+
+  - name: the pickup site picks between two rates on one lane
+    query: {carrier_id: dgf, entity_id: jci_in, service: FCL,
+            lane_key: CNSHA-INNSA, currency: USD, shipment_date: "2026-09-10",
+            origin_site_id: cn_wuxi_01}
+    expect: {outcome: resolved, rate_card_id: rc-dgf-wuxi}
+
+  - name: the other site resolves to the other rate
+    query: {carrier_id: dgf, entity_id: jci_in, service: FCL,
+            lane_key: CNSHA-INNSA, currency: USD, shipment_date: "2026-09-10",
+            origin_site_id: cn_shanghai_01}
+    expect: {outcome: resolved, rate_card_id: rc-dgf-shanghai}
+
+  # The whole point. Picking either would misprice whichever site the cargo
+  # actually left, and nothing downstream could tell.
+  - name: an invoice that names no pickup site is a gap, not a coin toss
+    query: {carrier_id: dgf, entity_id: jci_in, service: FCL,
+            lane_key: CNSHA-INNSA, currency: USD, shipment_date: "2026-09-10"}
+    expect: {outcome: no_match, gap_reason: no_origin_site,
+             relaxed_dimension: origin_site_id,
+             candidates: [rc-dgf-wuxi, rc-dgf-shanghai]}
+
+  - name: a site with no rate on this lane names the site, not the lane
+    query: {carrier_id: dgf, entity_id: jci_in, service: FCL,
+            lane_key: CNSHA-INNSA, currency: USD, shipment_date: "2026-09-10",
+            origin_site_id: cn_hangzhou_01}
+    expect: {outcome: no_match, gap_reason: no_origin_site,
+             relaxed_dimension: origin_site_id}
+
+  # Migration: a row written before sites existed carries none, and an invoice
+  # with no site still reaches it. Sites arrive lane by lane, not all at once.
+  - name: an unsited row still resolves for an unsited query
+    query: {carrier_id: dhl_express, entity_id: acme_hk, service: EXPRESS,
+            lane_key: CN5-DE5, currency: USD, shipment_date: "2026-11-05"}
+    expect: {outcome: resolved, rate_card_id: rc-dhl-hk-de}
+
+  - name: naming a site does NOT reach a row that is not priced by site
+    query: {carrier_id: dhl_express, entity_id: acme_hk, service: EXPRESS,
+            lane_key: CN5-DE5, currency: USD, shipment_date: "2026-11-05",
+            origin_site_id: cn_wuxi_01}
+    expect: {outcome: no_match, gap_reason: no_origin_site,
+             relaxed_dimension: origin_site_id}
 
 gap_key_stability:
   - name: the same gap from two different invoices produces one key

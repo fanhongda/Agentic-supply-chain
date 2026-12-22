@@ -27,6 +27,7 @@ def mkquery(d: dict) -> R.Query:
         currency=d["currency"],
         shipment_date=d["shipment_date"],
         domain=d.get("domain", "logistics"),
+        origin_site_id=d.get("origin_site_id"),
         quote_ref=d.get("quote_ref"),
         charge_type=d.get("charge_type", "freight"),
         carrier_id=d.get("carrier_id"),
