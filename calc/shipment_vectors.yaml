@@ -1,0 +1,136 @@
+# Shipment fact vectors.
+#
+# Which document settles which field, and what the audit is told when they
+# disagree. The flows and this reference implementation must agree on all of
+# it, because a difference here changes a verdict, not a presentation.
+
+reconcile:
+
+  - name: the carrier's weighing governs what is billable
+    field: gross_weight_kg
+    facts:
+      - [gross_weight_kg, 980.0, packing_list, "PL-881 line 3"]
+      - [gross_weight_kg, 1050.0, awb, "MAWB 160-12345678"]
+    expect: {outcome: resolved, value: 1050.0, source: awb}
+    findings: [documents_disagree]
+    why: >
+      The ladder settles which number is billable; it does NOT make the 70 kg
+      acceptable. A re-weigh and a keying error look identical here, and only
+      one of them is ours to pay, so the difference is still reported.
+
+  - name: agreeing documents produce no finding
+    field: gross_weight_kg
+    facts:
+      - [gross_weight_kg, 1050.0, packing_list, "PL-882 line 1"]
+      - [gross_weight_kg, 1050.0, awb, "MAWB 160-22222222"]
+    expect: {outcome: resolved, value: 1050.0, source: awb}
+    findings: []
+
+  - name: a difference inside tolerance is not a disagreement
+    field: gross_weight_kg
+    facts:
+      - [gross_weight_kg, 1050.0, packing_list, "PL-883"]
+      - [gross_weight_kg, 1050.4, awb, "MAWB 160-33333333"]
+    expect: {outcome: resolved, value: 1050.4, source: awb}
+    findings: []
+
+  - name: the shipper declaration settles it when no carrier document states it
+    field: gross_weight_kg
+    facts:
+      - [gross_weight_kg, 980.0, packing_list, "PL-884 line 3"]
+    expect: {outcome: resolved, value: 980.0, source: packing_list}
+    findings: []
+
+  # The circularity guard. Checking a billed weight against the bill passes
+  # every time and verifies nothing.
+  - name: a field only the audited bill states is never verified
+    field: chargeable_weight_kg
+    facts:
+      - [chargeable_weight_kg, 1050.0, freight_invoice, "INV-99 line 1"]
+    expect: {outcome: claim_only, value: null, source: null}
+    findings: [unverifiable]
+
+  - name: the bill does not outrank evidence even when it agrees with it
+    field: gross_weight_kg
+    facts:
+      - [gross_weight_kg, 980.0, packing_list, "PL-885"]
+      - [gross_weight_kg, 980.0, freight_invoice, "INV-100"]
+    expect: {outcome: resolved, value: 980.0, source: packing_list}
+    findings: []
+
+  # The commercial question, which no arithmetic check reaches.
+  - name: agreed and executed incoterms disagreeing is the finding itself
+    field: incoterm
+    facts:
+      - [incoterm, FOB, purchase_order, "PO-4411"]
+      - [incoterm, CIF, commercial_invoice, "CI-881"]
+    expect: {outcome: conflict, value: null, source: null}
+    findings: [documents_disagree]
+    why: >
+      Not an arithmetic error to resolve. It asks whether this freight charge
+      belongs on our account at all.
+
+  - name: incoterms that agree resolve
+    field: incoterm
+    facts:
+      - [incoterm, CIF, purchase_order, "PO-4412"]
+      - [incoterm, " cif ", commercial_invoice, "CI-882"]
+    expect: {outcome: resolved, value: CIF, source: purchase_order}
+    findings: []
+
+  # Feeds origin_site_id. A carrier document's address block is the
+  # forwarder's depot, so taking it would resolve to the wrong site.
+  - name: the pickup address comes from the shipper's own documents
+    field: shipper_address
+    facts:
+      - [shipper_address, "No.5 Xinhua Road, Wuxi", commercial_invoice, "CI-881"]
+    expect: {outcome: resolved, value: "No.5 Xinhua Road, Wuxi",
+             source: commercial_invoice}
+    findings: []
+
+  - name: an address only a carrier document gives cannot settle the site
+    field: shipper_address
+    facts:
+      - [shipper_address, "DGF Shanghai Depot, Bldg 7", awb, "MAWB 160-44444444"]
+    expect: {outcome: conflict, value: null, source: null}
+    findings: [no_authoritative_source]
+
+  - name: two documents of one rank disagreeing cannot be ranked
+    field: volume_cbm
+    facts:
+      - [volume_cbm, 12.5, packing_list, "PL-886"]
+      - [volume_cbm, 18.0, commercial_invoice, "CI-886"]
+    expect: {outcome: conflict, value: null, source: null}
+    findings: [documents_disagree, unrankable]
+
+  - name: a field no document states is absent, not zero
+    field: pieces
+    facts:
+      - [gross_weight_kg, 980.0, packing_list, "PL-887"]
+    expect: {outcome: absent, value: null, source: null}
+    findings: []
+
+errors:
+  - name: an unknown document type cannot have its authority guessed
+    fact: [gross_weight_kg, 1.0, scribbled_note, ""]
+    message: unknown document type
+
+  - name: a field with no precedence rule is a decision, not a default
+    field: insured_value
+    facts:
+      - [insured_value, 10000, commercial_invoice, "CI-888"]
+    message: no precedence rule
+
+precedence_table:
+  - name: the audited bill may not appear on any ladder
+    table: {fields: {gross_weight_kg: {rule: highest_authority,
+                                       ladder: [claim, carrier_measurement]}}}
+    message: cannot be evidence about itself
+
+  - name: highest_authority without a ladder cannot decide anything
+    table: {fields: {gross_weight_kg: {rule: highest_authority, ladder: []}}}
+    message: needs a ladder
+
+  - name: an unknown rule is refused
+    table: {fields: {gross_weight_kg: {rule: whichever_is_bigger}}}
+    message: unknown rule

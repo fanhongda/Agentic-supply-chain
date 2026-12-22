@@ -1,0 +1,70 @@
+# Which document settles which field, and what happens when two disagree.
+#
+# Written as data, not as ifs in code: the ladder is a commercial judgement
+# that changes per carrier contract and has to be reviewable by the people who
+# negotiate it, not read out of a function body.
+#
+# Two rules only.
+#
+#   highest_authority   the highest role present on the ladder wins. Two
+#                       documents of that SAME role disagreeing is a conflict,
+#                       because nothing ranks them.
+#   must_agree          no document outranks another. Any disagreement beyond
+#                       tolerance is the finding itself.
+#
+# `claim` documents -- the freight invoice and carrier statements -- appear on
+# no ladder anywhere. The bill under audit cannot be evidence about itself.
+
+fields:
+
+  gross_weight_kg:
+    rule: highest_authority
+    ladder: [carrier_measurement, shipper_declaration]
+    tolerance: 0.5
+    note: >
+      The carrier bills on what it weighed, so its measurement governs what is
+      billable even where the packing list says less. That does NOT make the
+      difference acceptable -- it is reported as a finding either way, because
+      a re-weigh and a keying error look identical here and only one of them is
+      ours to pay.
+
+  chargeable_weight_kg:
+    rule: highest_authority
+    ladder: [carrier_measurement]
+    tolerance: 0.01
+    note: >
+      Never taken from a shipper declaration: chargeable weight is derived, and
+      recomputing it is the audit. Only the carrier's own figure is evidence of
+      what it applied.
+
+  volume_cbm:
+    rule: highest_authority
+    ladder: [carrier_measurement, shipper_declaration]
+    tolerance: 0.1
+    note: Matches the 0.1 CBM threshold in the sea module.
+
+  pieces:
+    rule: highest_authority
+    ladder: [carrier_measurement, shipper_declaration]
+    tolerance: 0
+
+  incoterm:
+    rule: must_agree
+    note: >
+      The PO carries what was AGREED; the commercial invoice carries what was
+      EXECUTED. A disagreement is not an arithmetic error to resolve -- it asks
+      whether this freight charge belongs on our account at all, which is the
+      most expensive class of error here and the one nothing else detects.
+
+  shipper_address:
+    rule: highest_authority
+    ladder: [shipper_declaration]
+    note: >
+      Only the shipper's own documents. A carrier document's address block is
+      routinely the forwarder's own depot, and taking it would resolve the
+      shipment to the wrong origin site -- mispricing the pre-carriage leg
+      silently, which is the failure design.md D1-6 exists to prevent.
+
+  consignee_address:
+    rule: highest_authority
+    ladder: [shipper_declaration]
