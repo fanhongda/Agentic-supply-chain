@@ -130,3 +130,41 @@ def test_a_valid_code_is_never_substituted():
 ])
 def test_which_end_a_field_names(field, end):
     assert ML.end_of(field) == end
+
+
+# --- apply, end to end on files -------------------------------------------------
+
+def _apply(tmp_path, monkeypatch):
+    import yaml
+    drafts = tmp_path / "drafts"
+    drafts.mkdir()
+    mapped = row(quoted_origin_port_code="CNSHA", quoted_destination_port_code="NSA",
+                 lane_key=None, flags=["lane_unmapped", "zero_ambiguous"])
+    door = row(quoted_destination_port_code="SGSIN", flags=["lane_unmapped"])
+    (drafts / "a.yaml").write_text(
+        yaml.dump({"source_document": "card.xlsx", "rows": [mapped, door]}),
+        encoding="utf-8")
+    other = "# untouched\nrows:\n- {service: FCL, lane_key: CNSHA-NLRTM}\n"
+    (drafts / "b.yaml").write_text(other, encoding="utf-8")
+    mapping = tmp_path / "map.yaml"
+    mapping.write_text("NSA: INNSA\n", encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", [
+        "map_lanes.py", "--dir", str(drafts), "apply", "--mapping", str(mapping),
+        "--reviewer", "t", "--yes"])
+    assert ML.main() == 0
+    after = yaml.safe_load((drafts / "a.yaml").read_text(encoding="utf-8"))
+    return after, (drafts / "b.yaml").read_text(encoding="utf-8"), other
+
+
+def test_apply_clears_only_the_lane_flag_and_only_on_mapped_rows(tmp_path, monkeypatch):
+    after, _, _ = _apply(tmp_path, monkeypatch)
+    mapped, door = after["rows"]
+    assert mapped["lane_key"] == "CNSHA-INNSA"
+    assert mapped["flags"] == ["zero_ambiguous"]
+    assert door["flags"] == ["lane_unmapped"]
+
+
+def test_apply_keeps_the_header_and_leaves_other_files_alone(tmp_path, monkeypatch):
+    after, b_now, b_before = _apply(tmp_path, monkeypatch)
+    assert after["source_document"] == "card.xlsx"
+    assert b_now == b_before

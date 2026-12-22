@@ -187,6 +187,17 @@ def rebuild_key(row: dict) -> tuple[str | None, str]:
         return None, str(exc)
 
 
+def clear_flag(row: dict) -> None:
+    """Drop lane_unmapped once the row has a key.
+
+    It is a blocking flag, so leaving it kept a correctly mapped row
+    unapprovable. Every other flag stays: this answers only the lane.
+    """
+    flags = row.get("flags")
+    if isinstance(flags, list) and "lane_unmapped" in flags:
+        row["flags"] = [f for f in flags if f != "lane_unmapped"]
+
+
 def cmd_list(files, args) -> int:
     found = loose_codes(files)
     if not found:
@@ -244,17 +255,21 @@ def cmd_apply(files, args) -> int:
 
     when = dt.datetime.now(dt.UTC).date().isoformat()
     changed_rows = keyed = 0
+    touched: set = set()
     still_unmapped: collections.Counter = collections.Counter()
 
-    for doc in files.values():
+    for path, doc in files.items():
         for row in doc["rows"]:
             if not isinstance(row, dict) or (row.get("lane_key") or ""):
                 continue
             if apply_to_row(row, mapping, args.reviewer, when):
                 changed_rows += 1
+                touched.add(path)
             key, why = rebuild_key(row)
             if key:
                 row["lane_key"] = key
+                clear_flag(row)
+                touched.add(path)
                 keyed += 1
             else:
                 still_unmapped[why] += 1
@@ -269,14 +284,14 @@ def cmd_apply(files, args) -> int:
         print("\nnothing written -- add --yes to apply")
         return 0
 
-    unwritable = [p for p in files if not DS.writable(p)]
+    unwritable = [p for p in touched if not DS.writable(p)]
     if unwritable:
         print(f"REFUSED: cannot write back to {unwritable[0].name}; re-emit the "
               "extraction as .jsonl and work from that.", file=sys.stderr)
         return 2
-    for path, doc in files.items():
-        DS.write(path, doc["rows"])
-    print(f"\nupdated {changed_rows} rows")
+    for path in sorted(touched):
+        DS.write(path, files[path]["rows"])
+    print(f"\nupdated {changed_rows} rows in {len(touched)} file(s)")
     return 0
 
 

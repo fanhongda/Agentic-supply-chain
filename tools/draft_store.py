@@ -73,6 +73,25 @@ def read(path: pathlib.Path) -> list[dict]:
     return [r for r in (rows or []) if isinstance(r, dict)]
 
 
+def _header(path: pathlib.Path) -> dict:
+    """Everything an existing file says besides its rows.
+
+    An extraction often records the source document or profile once, above
+    `rows:`. Writing back only the rows deleted that, and drafts are gitignored,
+    so nothing could bring it back.
+    """
+    if not path.is_file():
+        return {}
+    text = path.read_text(encoding="utf-8")
+    try:
+        doc = json.loads(text) if path.suffix.lower() == ".json" else yaml.safe_load(text)
+    except (ValueError, yaml.YAMLError):
+        return {}
+    if not isinstance(doc, dict):
+        return {}
+    return {k: v for k, v in doc.items() if k != "rows"}
+
+
 def write(path: pathlib.Path, rows: list[dict]) -> None:
     suffix = path.suffix.lower()
     if suffix not in WRITABLE:
@@ -82,11 +101,12 @@ def write(path: pathlib.Path, rows: list[dict]) -> None:
             "lose them. Re-emit the extraction as .jsonl and work from that."
         )
     if suffix in (".yaml", ".yml"):
-        path.write_text(yaml.dump({"rows": rows}, sort_keys=False,
+        path.write_text(yaml.dump({**_header(path), "rows": rows}, sort_keys=False,
                                   allow_unicode=True, width=10_000),
                         encoding="utf-8")
     elif suffix == ".json":
-        path.write_text(json.dumps({"rows": rows}, ensure_ascii=False, indent=2),
+        path.write_text(json.dumps({**_header(path), "rows": rows},
+                                   ensure_ascii=False, indent=2),
                         encoding="utf-8")
     else:
         path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n"
