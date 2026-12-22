@@ -170,7 +170,8 @@ def cmd_apply(files, args) -> int:
 
     when = dt.datetime.now(dt.UTC).date().isoformat()
     moves: collections.Counter = collections.Counter()
-    for doc in files.values():
+    touched: set = set()
+    for path, doc in files.items():
         for row in doc["rows"]:
             if not isinstance(row, dict):
                 continue
@@ -185,6 +186,7 @@ def cmd_apply(files, args) -> int:
                     {"was": eid, "now": target,
                      "settled_by": args.reviewer, "settled_on": when})
             moves[(eid, target)] += 1
+            touched.add(path)
 
     if not moves:
         print("every row already carries its chosen spelling")
@@ -200,14 +202,14 @@ def cmd_apply(files, args) -> int:
         print("\nnothing written -- add --yes to apply")
         return 0
 
-    unwritable = [p for p in files if not DS.writable(p)]
+    unwritable = [p for p in touched if not DS.writable(p)]
     if unwritable:
         print(f"REFUSED: cannot write back to {unwritable[0].name}; re-emit the "
               "extraction as .jsonl and work from that.", file=sys.stderr)
         return 2
-    for path, doc in files.items():
-        DS.write(path, doc["rows"])
-    print(f"\nupdated {sum(moves.values())} rows")
+    for path in sorted(touched):
+        DS.write(path, files[path]["rows"])
+    print(f"\nupdated {sum(moves.values())} rows in {len(touched)} file(s)")
     return 0
 
 

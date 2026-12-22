@@ -119,3 +119,14 @@ def test_an_empty_directory_lists_what_it_found(tmp_path):
         DS.discover(tmp_path)
     assert ".xlsx" in str(exc.value), "say what is there, not just what is missing"
     assert ".jsonl" in str(exc.value), "say what would work"
+
+
+@pytest.mark.parametrize("name", ["d.yaml", "d.json"])
+def test_writing_back_keeps_what_the_file_says_above_its_rows(tmp_path, name):
+    path = tmp_path / name
+    doc = {"source_document": "card.xlsx", "profile": "dgf-v1", "rows": [{"a": 1}]}
+    dump = json.dumps if name.endswith("json") else yaml.dump
+    path.write_text(dump(doc), encoding="utf-8")
+    DS.write(path, [{"a": 2}])
+    after = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert after == {**doc, "rows": [{"a": 2}]}
