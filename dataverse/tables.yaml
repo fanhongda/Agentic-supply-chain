@@ -240,6 +240,52 @@ tables:
           passed and overdue_notified_at is empty. Repeat hits only update last_seen,
           hit_count and blocked_amount.
 
+  # --- 货物单证（design.md D1-7） -----------------------------------------
+  # 判定必须能追溯到它所依据的那一行单证。AuditLine 记结论，这三张记依据。
+
+  Shipment:
+    description: 一票货，核对的对象
+    columns:
+      - {name: shipment_ref, type: text, len: 64, required: true, primary_name: true,
+         note: "AWB / BL / booking reference"}
+      - {name: origin_site_id, type: text, len: 64,
+         note: "由 shipper_address 经 calc/sites.py 解析而来；空=尚未定站点"}
+      - {name: incoterm, type: text, len: 16}
+      - {name: incoterm_conflict, type: boolean, default: false,
+         note: "PO 与商业发票不一致——最贵的一类错误，必须单独可查"}
+    alt_keys:
+      - {name: ak_shipment_ref, columns: [shipment_ref]}
+
+  ShipmentDocument:
+    description: 这票货收到的每一份单证
+    columns:
+      - {name: document_id, type: text, len: 64, required: true, primary_name: true}
+      - {name: shipment_ref, type: lookup, target: Shipment, required: true}
+      - {name: document_type, type: choice, required: true,
+         values: [freight_invoice, carrier_statement, awb, mawb, hawb,
+                  bill_of_lading, house_bill_of_lading, commercial_invoice,
+                  packing_list, purchase_order]}
+      - {name: role, type: choice, required: true,
+         values: [claim, carrier_measurement, shipper_declaration, agreed_terms],
+         note: "决定它能否裁决某个字段。claim 永远不能——被审的账单不能作为关于自己的证据"}
+      - {name: source_hash, type: text, len: 64,
+         note: "sha256，和费率抽取同一套去重机制"}
+
+  ShipmentFact:
+    description: 从某一份单证读出的某一个值，带出处
+    columns:
+      - {name: fact_id, type: text, len: 64, required: true, primary_name: true}
+      - {name: shipment_ref, type: lookup, target: Shipment, required: true}
+      - {name: document_id, type: lookup, target: ShipmentDocument, required: true}
+      - {name: field, type: text, len: 64, required: true}
+      - {name: value_text, type: text, len: 400}
+      - {name: value_milli, type: integer,
+         note: "数值字段的整数千分位，与 calc/reference.py 同一约定"}
+      - {name: source_line, type: text, len: 200, required: true,
+         note: "单证上的哪一行。缺了它，判定就无法向货代举证"}
+    alt_keys:
+      - {name: ak_fact, columns: [document_id, field]}
+
   AuditRun:
     purpose: One reconciliation of one invoice. The record that stays in the tenant.
     columns:

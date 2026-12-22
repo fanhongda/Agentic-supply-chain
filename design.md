@@ -274,6 +274,37 @@ Copilot Studio 指引：强制刚性输出格式（如 *"respond only in JSON"*�
 代价要讲清楚:**给一条航线加站点,就等于要求发票侧也能给出站点**。所以注册表和发票
 侧的地址解析必须一条航线一条航线地同步推进,不能先在费率侧铺开。
 
+### D1⁷ · 货物事实来自单证集,不来自被审的那张账单 ⭐(2026-12-22 新增)
+
+**背景。** 运费发票常常是整个文件夹里最单薄的一份。重量、尺寸、件数、Incoterm、
+发货人地址都在**商业发票、装箱单、AWB/BL、PO** 上 —— 所以运费发票自己没写的东西
+照样能核,而 D1⁶ 的 `origin_site_id` 也只有从**商业发票发货人栏**才取得到:承运商单证
+的地址栏往往是货代自己的堆场。
+
+**两条规则。**
+
+**① 被审的那张单不能作为关于它自己的证据。** 从运费发票读出计费重量,再拿运费发票
+去「核对」它,每次都通过,什么也没验证。所以运费发票与承运商对账单是 `claim` 角色,
+**在任何字段的阶梯上都不出现**,`load_precedence` 会拒绝把它写进阶梯的表。只有它一份
+提到的字段,结论是 `claim_only`(不是错,但也绝不是验证过)。
+
+**② 单证不一致时不静默挑一个。** 要么该字段的阶梯说清谁有权裁决,要么该字段的不一致
+**本身就是发现**。装箱单 980 kg 对 AWB 1050 kg:阶梯裁定承运商称重是可计费的那个,
+**但 70 kg 的差异仍然作为 finding 报出** —— 复磅和录错在这里长得一模一样,而只有一种
+该我们付。
+
+**阶梯按字段定,写成数据**(`config/document-precedence.yaml`),因为它是会随承运商合同
+变的商业判断,必须让谈合同的人能看能改,而不是埋在函数体里:
+
+| 字段 | 规则 | 理由 |
+|---|---|---|
+| `gross_weight_kg` | 承运商称重 > 货主申报 | 承运商按自己称的计费 |
+| `chargeable_weight_kg` | **只认承运商** | 它是算出来的,重算它就是审计本身 |
+| `incoterm` | **must_agree** | PO 是**约定**,商业发票是**已执行**。不一致不是算错钱,是**这笔费用该不该进我方账** |
+| `shipper_address` | **只认货主单证** | 承运商单证的地址栏是货代堆场,拿它会把货解析到错误站点,静默算错前段拖车 |
+
+`incoterm` 那一行是这里**最贵的一类错误**,而且其他任何检查都够不到它。
+
 ## 4. Copilot Studio 落地细节（已核对官方文档）
 
 ### 4.1 Harness 选择：Microsoft Copilot harness
@@ -404,7 +435,7 @@ POST /copilotstudio/environments/{envId}/bots/{botId}/api/makerevaluation/testse
 - [x] 定位规则参考实现 + 向量 → `calc/resolution.py`、`calc/resolution_vectors.yaml`
 - [x] 航线规范化 + 向量 → `calc/lanes.py`、`calc/lane_vectors.yaml`（合计 **118 项 pytest，0.11 秒**）
 - [x] `pac copilot` 安装与同步手册 → `docs/pac-copilot-setup.md`
-- [x] Dataverse 建表**规格**（11 张表、列、约束、视图）→ `dataverse/tables.yaml`；在租户里建表仍待 1c 权限
+- [x] Dataverse 建表**规格**（14 张表、列、约束、视图）→ `dataverse/tables.yaml`；在租户里建表仍待 1c 权限
 - [x] Rate Librarian **skill** → `skills/rate-librarian/`（SKILL.md + 4 个 reference，590 行）
 - [ ] 把它配成 connected agent + 审核界面（需租户）
 - [ ] `ResolveCarrier` / `ResolveRate` / `RaiseGap` 三个流
@@ -415,6 +446,13 @@ POST /copilotstudio/environments/{envId}/bots/{botId}/api/makerevaluation/testse
 - [x] forwarder profile schema + 示例 → `forwarder-profiles/`
 - [ ] **待你提供 2–3 份真实货代 Excel 与 10–20 条真实备注原文**（见 `rate-intake.md` §8）
 - [ ] 首轮合同录入：按发票量排序，先覆盖前 80%
+
+**Phase 2.6 — 货物单证事实层（2026-12-22 新增）**
+- [x] 单证角色、按字段的优先级阶梯、冲突不静默裁决 → `calc/shipment.py`、`config/document-precedence.yaml`、`calc/shipment_vectors.yaml`（32 项）
+- [ ] Dataverse 表 `Shipment` / `ShipmentDocument` / `ShipmentFact`（逐字段存出处，让判定可追溯）
+- [ ] `ExtractShipmentFacts` 流：从商业发票 / 装箱单 / AWB / BL / PO 取值，落 `ShipmentFact`
+- [ ] 把 `shipper_address` 接到 D1⁶ 的 `origin_site_id`（**这是让 D1⁶ 落地的来源**）
+- [ ] PO 接入：只回答「Incoterm 是否与约定一致」，不参与计费核对
 
 **Phase 3 — 事实层（1 个月+）**
 - [ ] 附加费快照表（**按运单日期查历史值**）
