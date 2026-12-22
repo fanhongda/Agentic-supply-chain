@@ -163,6 +163,31 @@ CarrierAlias:  as_billed_name (原样)  →  carrier_id
 
 ---
 
+## 5b. 站点识别:地址定价,实体收款
+
+法人实体不定价。决定前段拖车的是**提货地址**:真实卡上 Wuxi 与 Shanghai 同实体、
+同港对、同有效期,20FT 提货费差 USD 61.50。所以站点是独立维度,见 design.md D1⁶。
+
+```python
+index = sites.load_registry("sites/example-cn.yaml")
+sites.resolve_site("No.5 Xinhua Road, Wuxi, Jiangsu", index)   # -> cn_wuxi_01
+```
+
+归一化只去噪音,不改语义:大小写、空白、逗号句点、`Road`/`Rd` 这类**整词**缩写
+(所以 `Broadstreet` 不会变成 `Broad st`)。**括号保留** —— `(Bonded)` 是身份。
+
+三种结果,和定位一样只有确定的几种:
+
+| 结果 | 含义 | 处置 |
+|---|---|---|
+| `resolved` | 恰好一个站点认领 | 用它 |
+| `unknown` | 没有站点认领 | 缺口。人加一条别名 —— **不要**顺手新建一个站点,除非它真是新的 |
+| `ambiguous` | 不止一个站点认领 | **拒绝裁决**,升级 |
+
+`ambiguous` 是这个模块存在的理由。若 `Shanghai` 同时被普通厂区和保税库认领,挑任意
+一个都会把另一个点发出的货静默计错价。注册表宁可不登记这条别名,让它变成 `unknown`
+—— 一个有人去问「这张卡指的是哪个点」的缺口,好过一个没人会发现的错价。
+
 ## 6. ⑤ 定位费率
 
 ### 6.1 候选集过滤（全部为精确条件，逐条可测）

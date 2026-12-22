@@ -1,0 +1,30 @@
+# Site registry schema.
+#
+# A site is a physical place cargo leaves from or arrives at. It is NOT a legal
+# entity: one entity runs several sites, and one site can be shared by two
+# entities in a group. entity_id answers "who is billed"; site_id answers
+# "where did it move", and only the second one prices the pre-carriage leg.
+#
+# One file per group of sites (by country, region, or however you keep them).
+# Everything here is a human decision, reviewed once; nothing is inferred.
+
+sites:
+  - site_id:        # REQUIRED. Stable, lowercase, unique across ALL files.
+                    # Never reuse one for a different place: past verdicts
+                    # point at it.
+    name:           # For humans in reports. Not matched on.
+    country:        # ISO 3166-1 alpha-2. GB, not UK.
+    serves_port:    # OPTIONAL, informational only: the port this site usually
+                    # trucks to. NOT identity -- a site can ship via several
+                    # ports, and the rate says which.
+    aliases:        # REQUIRED, at least one. Every spelling that appears on a
+                    # rate card or an invoice for this site, verbatim.
+                    #
+                    # Normalized before matching: case, whitespace, commas and
+                    # full stops, and road/rd-style abbreviations. Brackets are
+                    # NOT stripped -- "(Bonded)" is identity, not noise.
+                    #
+                    # An alias listed under two sites makes that string
+                    # AMBIGUOUS. Resolution then refuses rather than picks,
+                    # which is correct: see the Shanghai example.
+      - ""

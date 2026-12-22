@@ -1,0 +1,33 @@
+# Worked example. The place names are the ones that actually appear on the
+# cards in this repo's fixtures; the street addresses are invented.
+
+sites:
+  - site_id: cn_wuxi_01
+    name: Wuxi plant
+    country: CN
+    serves_port: CNSHA
+    aliases:
+      - Wuxi
+      - "No.5 Xinhua Road, Wuxi, Jiangsu"
+      - "NO 5 XINHUA RD, WUXI, JIANGSU, CN"
+
+  - site_id: cn_shanghai_01
+    name: Shanghai plant
+    country: CN
+    serves_port: CNSHA
+    aliases:
+      - "88 Pudong Avenue, Shanghai"
+
+  - site_id: cn_shanghai_bonded
+    name: Shanghai bonded warehouse
+    country: CN
+    serves_port: CNSHA
+    aliases:
+      - "Shanghai (Bonded)"
+      - "Shanghai Bonded Zone, Waigaoqiao"
+
+# Note what is NOT here: a bare "Shanghai" alias. Both Shanghai sites could
+# claim it, and their pre-carriage differs, so registering it under either one
+# would misprice whichever shipment came from the other -- silently, because
+# nothing downstream can tell. Leaving it out makes such a row a gap instead,
+# which a human closes by asking which site the card meant.
