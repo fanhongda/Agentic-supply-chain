@@ -394,3 +394,49 @@ def test_the_same_pickup_site_twice_is_still_a_conflict():
     rows = [row(rate_card_id="a", origin_site_id="cn_wuxi_01"),
             row(rate_card_id="b", origin_site_id="cn_wuxi_01")]
     assert len(RI.find_conflicts(rows)) == 1
+
+
+# --- what --explain must not leave out -------------------------------------------
+
+def _explain(capsys, *pairs):
+    RI._explain_conflicts(list(pairs))
+    return capsys.readouterr().out
+
+
+def test_same_key_at_two_prices_is_not_called_a_duplicate(capsys):
+    """The old text said to supersede the older set, which could discard the
+    rate that is actually in force."""
+    a = row(rate_card_id="a", charges=[{"code": "FRT", "rate": 1.10}])
+    b = row(rate_card_id="b", charges=[{"code": "FRT", "rate": 1.35}])
+    out = _explain(capsys, (a, b))
+    assert "DIFFERENT PRICES" in out
+    assert "true duplicates" not in out
+
+
+def test_a_real_duplicate_is_still_called_one(capsys):
+    charges = [{"code": "FRT", "rate": 1.10}]
+    out = _explain(capsys, (row(rate_card_id="a", charges=charges),
+                            row(rate_card_id="b", charges=list(charges))))
+    assert "1 are true duplicates" in out
+    assert "DIFFERENT PRICES" not in out
+
+
+def test_nested_and_condition_differences_are_named_not_hidden(capsys):
+    a = row(origin_details={"address": "No.1"}, conditions=[])
+    b = row(origin_details={"address": "No.2"}, conditions=[{"type": "min"}])
+    out = _explain(capsys, (a, b))
+    assert "origin_details (1)" in out and "conditions (1)" in out
+    assert "true duplicates" not in out
+
+
+@pytest.mark.parametrize("a, b, expected", [
+    ("AIR_Wuxi-CN-Mumbai-IN-DP-JCI IN", "AIR_Wuxi-CN-Pune-IN-DP-JCI IN",
+     "Mumbai <> Pune"),
+    ("AIR_Shanghai-CN-Bangkok-TH-DP-SEA", "AIR_Shanghai (Bonded)-CN-Bangkok-TH-DP-SEA",
+     "Shanghai <> Shanghai (Bonded)"),
+    ("AIR_Wuxi-CN-Mumbai-IN-DP-X", "AIR_Suzhou-CN-Pune-IN-DP-X",
+     "Suzhou-CN-Pune <> Wuxi-CN-Mumbai"),
+    ("AIR_A-CN-B", "AIR_A-CN-B", None),
+])
+def test_lane_contrast_shows_only_the_part_that_differs(a, b, expected):
+    assert RI.lane_contrast(row(unique_lane_id=a), row(unique_lane_id=b)) == expected

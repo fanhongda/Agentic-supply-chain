@@ -489,6 +489,51 @@ def differing_fields(a: dict, b: dict) -> list[str]:
     return sorted(out)
 
 
+# Who touched the row and where it is filed. Differing here says nothing about
+# whether two rows are the same rate.
+BOOKKEEPING = {"rate_card_id", "provenance", "_file", "status", "flags",
+               "effective_from", "effective_to", "review_note", "reviewed_by",
+               "reviewed_on", "submitted_by", "extracted_at"}
+
+
+def prices_differ(a: dict, b: dict) -> bool:
+    return any((a.get(f) or None) != (b.get(f) or None) for f in PRICE_FIELDS)
+
+
+def unlisted_differences(a: dict, b: dict) -> list[str]:
+    """Differences that differing_fields leaves out on purpose.
+
+    Nested fields, conditions and volumes are not candidate key dimensions, but
+    a report that stays silent about them reads as if they matched.
+    """
+    skip = BOOKKEEPING | PRICE_FIELDS | set(differing_fields(a, b))
+    return sorted(k for k in (set(a) | set(b)) - skip
+                  if (a.get(k) or None) != (b.get(k) or None))
+
+
+def lane_contrast(a: dict, b: dict) -> str | None:
+    """The part of two lane ids that differs, e.g. `Mumbai <> Pune`.
+
+    Shared segments are trimmed from both ends rather than parsed into origin
+    and destination: place names and consignees contain hyphens, so a parse
+    would be a guess. A person reading the contrast can tell at a glance.
+    """
+    va, vb = a.get("unique_lane_id"), b.get("unique_lane_id")
+    if not va or not vb or va == vb:
+        return None
+    # AIR_Wuxi-CN-... : the service is joined on with an underscore.
+    ta = str(va).replace("_", "-", 1).split("-")
+    tb = str(vb).replace("_", "-", 1).split("-")
+    while len(ta) > 1 and len(tb) > 1 and ta[0] == tb[0]:
+        ta, tb = ta[1:], tb[1:]
+    while len(ta) > 1 and len(tb) > 1 and ta[-1] == tb[-1]:
+        ta, tb = ta[:-1], tb[:-1]
+    return " <> ".join(sorted(("-".join(ta), "-".join(tb))))
+
+
+MAX_CONTRASTS = 15
+
+
 def cmd_list(rows: list[dict]) -> int:
     if not rows:
         print("no draft rows found -- nothing has been extracted yet")
@@ -632,28 +677,42 @@ def _explain_conflicts(pairs) -> int:
     """Group overlaps by what distinguishes the two rows.
 
     Three outcomes, and they call for different fixes:
-      nothing differs      true duplicates -- the same rows entered twice, or
-                           the card itself repeats them
+      nothing differs      true duplicates if the prices agree too; if they do
+                           not, two prices for one lane and one of them is wrong
       a charge dimension   the key is missing a dimension; a MODEL fix, not a
                            data one, and the signature names which field
       something else       a genuine clash of two rates for one priced thing
     """
     signatures = collections.Counter()
     examples: dict[tuple, tuple] = {}
+    members: dict[tuple, list] = collections.defaultdict(list)
     for a, b in pairs:
         sig = tuple(differing_fields(a, b))
         signatures[sig] += 1
+        members[sig].append((a, b))
         examples.setdefault(sig, (a, b))
 
     print(f"{len(pairs)} overlapping pair(s), grouped by what tells the two "
           f"rows apart:\n")
     for sig, n in signatures.most_common():
         a, b = examples[sig]
+        repriced = [p for p in members[sig] if prices_differ(*p)]
+        unlisted = collections.Counter(
+            f for p in members[sig] for f in unlisted_differences(*p))
         if not sig:
-            print(f"  {n:>5} pairs   IDENTICAL apart from their validity period")
-            print("              True duplicates. Either the same rows were "
-                  "entered twice, or\n              the card itself repeats "
-                  "them. Supersede the older set.")
+            print(f"  {n:>5} pairs   nothing but price, validity or detail "
+                  "tells them apart")
+            if repriced:
+                # Show one that is NOT a duplicate; that is the one to decide.
+                a, b = repriced[0]
+                print(f"              {len(repriced)} of them carry DIFFERENT "
+                      "PRICES and are not duplicates: find out\n              "
+                      "which one is in force before superseding either.")
+            twins = sum(not prices_differ(*p) and not unlisted_differences(*p)
+                        for p in members[sig])
+            if twins:
+                print(f"              {twins} are true duplicates: entered "
+                      "twice, or repeated in the card.")
         else:
             in_key = [f for f in sig if f in CHARGE_DIMENSIONS]
             print(f"  {n:>5} pairs   differ in: {', '.join(sig)}")
@@ -665,6 +724,20 @@ def _explain_conflicts(pairs) -> int:
                 print("              None of these is in the resolution key. If "
                       "one of them should\n              be, that is a MODEL "
                       "fix -- the key is missing a dimension.")
+        print(f"              prices: same in {n - len(repriced)}, "
+              f"different in {len(repriced)}")
+        if unlisted:
+            print("              also differ, not as key candidates: "
+                  + ", ".join(f"{f} ({c})" for f, c in unlisted.most_common()))
+        contrasts = collections.Counter(
+            c for c in (lane_contrast(*p) for p in members[sig]) if c)
+        if contrasts:
+            print("              what differs in the lane:")
+            for text, c in contrasts.most_common(MAX_CONTRASTS):
+                print(f"                {c:>4}  {text}")
+            if len(contrasts) > MAX_CONTRASTS:
+                print(f"                      ... and "
+                      f"{len(contrasts) - MAX_CONTRASTS} more")
         for row in (a, b):
             shown = {f: row.get(f) for f in sig} if sig else {}
             extra = f"  {shown}" if shown else ""
