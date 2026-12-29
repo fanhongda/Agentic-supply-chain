@@ -187,6 +187,27 @@ expected figure (inputs, basis, rate, effective date), and why it's wrong.]
 [Bulleted list of actions.]
 ```
 
+### Assigning a status
+
+- **Say where the expected figure came from.** Name the document: contract, quote, tariff or
+  notice. A rate read off the invoice being audited is not an expectation: recomputing it only
+  shows the invoice multiplies correctly, so the line is ❓ ("arithmetic checked, rate not
+  verified"), never ✅. A third party's receipt proves what the carrier paid, not that the
+  contract lets it be passed on, so it needs that term too.
+- **Billed above a rate the contract or quote states → ❌**, not ❓. Ask for the justification as
+  well, but the variance is already established.
+- **Matches a contract or quote rate → ✅** with an expected figure. Do not leave `?` when the rate
+  and the quantity are both known.
+- **Tax and percentage lines inherit the status of their base.** A tax computed correctly on a
+  disputed charge is not ✅. Show the tax on the disputed part and add it to the amount at stake.
+  Example: 18% tax on a base that includes a charge overbilled by 1,000 → 180 more is in dispute.
+- **Tax may be split into parts** that are each rounded (two halves of 9%), so one minor unit of
+  difference from a single 18% computation is not a finding.
+- **Converted charges:** name the source and date of the exchange rate. If neither is on file, say
+  the rate was not verified, once, for all the lines that use it.
+
+End the table with the **total amount in dispute**, tax included.
+
 ---
 
 ## Modularity Notes (for future maintenance)
