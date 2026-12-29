@@ -45,11 +45,20 @@ Verify the billed OHC against the quote.
 | Incoterm | OHC responsibility |
 |----------|-------------------|
 | EXW | Seller does NOT pay OHC — buyer arranges pickup; OHC is buyer's cost |
+| FCA | **Export customs clearance is the seller's cost**, so it should not be billed to the buyer. Pickup and origin handling depend on the named place: before delivery there the seller pays, after it the buyer pays |
 | FOB / CIF | OHC typically on seller side — should not appear as a separate buyer charge |
 | DDP | All handling included in seller's price — OHC should not be billed separately to consignee |
 | DAP | OHC at origin is seller's; DHC at destination is buyer's |
 
 If OHC appears on a consignee invoice under DDP → ❌ (incoterm violation)
+
+If export customs clearance is billed to the buyer under FCA → ❌, unless the freight contract or
+the sales terms say the buyer pays it. Name the amount and the tax on it. First confirm what the
+line is: a forwarder's "export clearance" may appear on the HAWB under another name, such as data
+entry.
+
+Under FCA the **named place decides the split**, so a commercial invoice and a freight invoice that
+name different places is a finding of its own, not a formality.
 
 ---
 

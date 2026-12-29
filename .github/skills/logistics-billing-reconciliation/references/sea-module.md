@@ -53,6 +53,15 @@ Cross-check these fields between the invoice, quote/rate card, and bill of ladin
 
 Any mismatch → ❌
 
+**Who owes the origin charges (FCL and LCL).** Check before checking the amount:
+
+| Incoterm | Origin charges billed to the buyer |
+|---|---|
+| EXW | Expected: pickup, export clearance and origin handling are the buyer's |
+| FCA | Export clearance is the seller's. Other origin charges are the buyer's only after delivery at the named place |
+| FOB | Usually the seller's up to loading on board, export clearance and origin THC included → ❌ unless the contract or port custom puts THC on the buyer |
+| CFR / CIF | Export clearance and main carriage are the seller's. The buyer owes no origin charge |
+
 ---
 
 ### 3. LCL-Specific Checks

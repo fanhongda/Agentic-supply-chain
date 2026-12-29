@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import datetime as dt
 import hashlib
 import pathlib
 import re
@@ -637,6 +638,99 @@ def cmd_covers(rows: list[dict], args) -> int:
     return 0
 
 
+MAX_SHOWN = 10
+
+
+def in_force(row: dict, date: str) -> bool | None:
+    """Whether a row covers the date. None when it states no usable validity."""
+    start, end = (str(row.get(f) or "")[:10] for f in ("effective_from", "effective_to"))
+    try:
+        return (dt.date.fromisoformat(start) <= dt.date.fromisoformat(date)
+                <= dt.date.fromisoformat(end))
+    except ValueError:
+        return None
+
+
+def find_rows(rows: list[dict], carrier: str, service: str | None = None,
+              lane: str | None = None, text: list[str] | None = None) -> list[dict]:
+    """Live rows for a carrier on a lane, as extracted. Never a fuzzy match.
+
+    `lane` is the exact key. `text` is words that must all appear in what the
+    card called the lane, which is how a row whose lane was never mapped is
+    found at all.
+    """
+    out = []
+    for r in rows:
+        if r.get("status", "draft") not in ("draft", "in_review", "approved"):
+            continue
+        if carrier.lower() not in str(r.get("carrier_id") or "").lower():
+            continue
+        if service and service.upper() != str(r.get("service") or "").upper():
+            continue
+        if lane and lane.upper() != str(r.get("lane_key") or "").upper():
+            continue
+        named = " ".join(str(v) for k, v in r.items()
+                         if v and not isinstance(v, (dict, list))
+                         and (k == "lane_key" or set(re.split(r"[^a-z]+", k.lower()))
+                              & (PLACE_TOKENS | {"lane"}))).lower()
+        if any(t.lower() not in named for t in text or []):
+            continue
+        out.append(r)
+    return out
+
+
+def cmd_show(rows: list[dict], args) -> int:
+    """Print what was extracted for one lane, prices and source included."""
+    if not (args.lane or args.text):
+        print("say which lane: --lane OSL-GRU, or --text Oslo Paulo",
+              file=sys.stderr)
+        return 2
+    try:
+        dt.date.fromisoformat(args.date)
+    except ValueError:
+        print(f"--date must be YYYY-MM-DD, not {args.date!r}", file=sys.stderr)
+        return 2
+    hits = find_rows(rows, args.carrier, args.service, args.lane, args.text)
+    if not hits:
+        print("NO ROW for that carrier and lane.")
+        same = find_rows(rows, args.carrier, args.service)
+        if not same:
+            print("Nothing for that carrier and service either. Carriers on file: "
+                  + ", ".join(sorted({str(r.get("carrier_id")) for r in rows})))
+        elif args.lane:
+            blank = sum(not r.get("lane_key") for r in same)
+            print(f"{len(same)} row(s) for that carrier and service on other lanes, "
+                  f"{blank} of them with no lane_key.\nTry --text with the place "
+                  "names, which also finds unmapped rows.")
+        return 1
+
+    covering = [r for r in hits if in_force(r, args.date)]
+    unknown = [r for r in hits if in_force(r, args.date) is None]
+    print(f"{len(hits)} row(s) on that lane; {len(covering)} in force on {args.date}")
+    if unknown:
+        print(f"{len(unknown)} state no usable validity, so whether they apply is "
+              "not known")
+    if not covering:
+        print("NOT IN FORCE on that date. The rows below must not price this shipment.")
+    if len(covering) > 1:
+        print("More than one is in force. Do not pick one: say what tells them "
+              "apart and\nask which applies.")
+    shown = covering or hits
+    if any(r.get("status", "draft") != "approved" for r in shown):
+        print("Rows marked draft were extracted by a model and nobody has checked "
+              "them.\nCompare with the source document before disputing a charge.")
+    for r in shown[:MAX_SHOWN]:
+        print(f"\n===== {r.get('_file', '')}  [{r.get('status', 'draft')}]  "
+              f"{r.get('effective_from', '?')} .. {r.get('effective_to', '?')}")
+        print(yaml.safe_dump({k: v for k, v in r.items() if not k.startswith("_")},
+                             sort_keys=False, allow_unicode=True, default_flow_style=False,
+                             width=100).rstrip())
+    if len(shown) > MAX_SHOWN:
+        print(f"\n... and {len(shown) - MAX_SHOWN} more. Narrow it with --service "
+              "or --text.")
+    return 0 if covering else 1
+
+
 def cmd_conflicts(rows: list[dict], explain: bool = False) -> int:
     pairs = find_conflicts(rows)
     live = [r for r in rows if r.get("status") in ("approved", "draft", "in_review")]
@@ -767,6 +861,16 @@ def main() -> int:
     p_seen = sub.add_parser("seen", help="has this document been extracted before")
     p_seen.add_argument("file", type=pathlib.Path)
 
+    p_show = sub.add_parser("show", help="the extracted rates for one lane, "
+                                         "prices and source included")
+    p_show.add_argument("--carrier", required=True,
+                        help="carrier id as `list` prints it, or part of it")
+    p_show.add_argument("--service", help="AIR, LCL, FCL ...")
+    p_show.add_argument("--lane", help="exact lane key, e.g. OSL-GRU")
+    p_show.add_argument("--text", nargs="+",
+                        help="words the card uses for the lane; all must appear")
+    p_show.add_argument("--date", required=True, help="shipment date, YYYY-MM-DD")
+
     p_cov = sub.add_parser("covers", help="is this lane covered on this date")
     p_cov.add_argument("--carrier", required=True)
     p_cov.add_argument("--entity", required=True)
@@ -783,6 +887,8 @@ def main() -> int:
         return cmd_list(rows)
     if args.cmd == "seen":
         return cmd_seen(rows, args.file)
+    if args.cmd == "show":
+        return cmd_show(rows, args)
     if args.cmd == "covers":
         return cmd_covers(rows, args)
     if args.cmd == "entities":
