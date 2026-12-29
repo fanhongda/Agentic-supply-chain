@@ -294,8 +294,25 @@ candidates = SELECT * FROM RateCard WHERE
 放宽 shipment_date 后有命中  →  no_rate_for_date   （附件到期 / 续签未录）← 实务中最高频
 放宽 lane_key 后有命中       →  no_lane            （新航线未录）
 放宽 service 后有命中        →  no_service
-全都放宽仍无命中             →  no_contract        （该承运商+实体根本没有有效合同）
+放宽 currency 后有命中       →  no_currency
+单放宽哪一维都不命中，但该承运商+实体有费率  →  several_mismatches
+该承运商+实体没有任何费率                    →  no_contract
 ```
+
+`several_mismatches` 在 `gap.mismatched_dimensions` 里列出**最接近的那条费率差在哪几维**。
+以前这种情况报 `no_contract`，会让人去找一份其实已经在库的合同。
+
+**发票引用了报价编号，而那份报价在库但不适用** → `quote_mismatch`，同样列出差在哪几维。
+即使合同附件能覆盖这票货，也不退回合同费率：发票说它按那份报价开，就该先问那份报价。
+
+### 6.5 先核报价单，再核发票
+
+发票总额等于报价总额，只说明承运商照抄了报价。`calc/quote_check.py` 先核报价本身：
+
+1. **算术**：每行单价 × 数量、换算、合计，逐层重算。哪一行错就点名哪一行。
+2. **范围**：起运港、目的港、箱型、箱数、有效期，对的是**提单**，不是被审的发票。
+
+缺输入的检查进 `not_checked`，结论是 `incomplete`，不会当作通过。
 
 升级邮件里写"XX 合同的费率附件已于 11-30 到期，续签费率尚未录入，已有 7 张发票受阻"，
 比写"找不到费率"有用得多。
@@ -320,7 +337,7 @@ gap_key = hash(reason | carrier_id | entity_id | domain | service | lane_key | c
 | 列 | 说明 |
 |---|---|
 | `gap_key` | 去重键，稳定可复算 |
-| `reason` | `no_carrier_alias` / `no_contract` / `no_lane` / `no_service` / `no_rate_for_date` / `ambiguous` / `draft_only` / `rate_conflict` / `no_surcharge_basis` |
+| `reason` | `no_carrier_alias` / `no_contract` / `no_lane` / `no_service` / `no_rate_for_date` / `ambiguous` / `draft_only` / `rate_conflict` / `no_surcharge_basis` / `no_origin_site` / `several_mismatches` / `quote_mismatch` |
 | `first_seen` / `last_seen` / `hit_count` | 撞击统计 |
 | `affected_invoices` | 受阻发票清单（关联 `AuditRun`） |
 | `blocked_amount` | 受阻金额合计 —— 排序用，也是跟业务要资源的依据 |

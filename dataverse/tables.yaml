@@ -206,7 +206,8 @@ tables:
       - {name: reason, type: choice, required: true,
          options: [no_carrier_alias, no_contract, no_lane, no_service, no_currency,
                    no_rate_for_date, ambiguous, draft_only, rate_conflict,
-                   no_surcharge_basis]}
+                   no_surcharge_basis, no_origin_site, several_mismatches,
+                   quote_mismatch]}
       - {name: domain, type: choice, options: [logistics, warehouse], required: true}
       - {name: carrier_ref, type: text, len: 200, note: "id when known, as-billed name otherwise"}
       - {name: entity_ref, type: text, len: 200}
@@ -220,6 +221,8 @@ tables:
       - {name: blocked_amount, type: decimal, precision: 2,
          note: "sum of blocked invoice lines; the sort order for the digest"}
       - {name: blocked_currency, type: text, len: 3}
+      - {name: mismatched_dimensions, type: text, len: 200,
+         note: "several_mismatches / quote_mismatch: what the nearest row misses on"}
       - {name: candidates, type: memo, note: "JSON; for ambiguous, so a human can decide"}
       - {name: owner, type: text, len: 128, required: true}
       - {name: status, type: choice, required: true,
@@ -249,7 +252,7 @@ tables:
       - {name: shipment_ref, type: text, len: 64, required: true, primary_name: true,
          note: "AWB / BL / booking reference"}
       - {name: origin_site_id, type: text, len: 64,
-         note: "由 shipper_address 经 calc/sites.py 解析而来；空=尚未定站点"}
+         note: "由提货地（pickup_address）经 calc/shipment.py origin_site 解析而来，不取发货人地址；空=尚未定站点"}
       - {name: incoterm, type: text, len: 16}
       - {name: incoterm_conflict, type: boolean, default: false,
          note: "PO 与商业发票不一致——最贵的一类错误，必须单独可查"}

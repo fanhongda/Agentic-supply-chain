@@ -278,8 +278,12 @@ Copilot Studio 指引：强制刚性输出格式（如 *"respond only in JSON"*�
 
 **背景。** 运费发票常常是整个文件夹里最单薄的一份。重量、尺寸、件数、Incoterm、
 发货人地址都在**商业发票、装箱单、AWB/BL、PO** 上 —— 所以运费发票自己没写的东西
-照样能核,而 D1⁶ 的 `origin_site_id` 也只有从**商业发票发货人栏**才取得到:承运商单证
-的地址栏往往是货代自己的堆场。
+照样能核,D1⁶ 的 `origin_site_id` 也从这些单证来。
+
+> **更正(2026-12-29,第一张真实发票试跑后)。** 这里原来写的是从**发货人栏**取站点,
+> 那是错的。发货人是**法律主体**:直运时它可能是另一个国家的销售公司或总部,而货从工厂
+> 或包装商那里提走。站点只能取自**提货地**(装箱单的 "shipped from",其次 B/L 的收货地),
+> 见 `calc/shipment.py` 的 `origin_site`。两份单证按**解析出的站点**比,不按文字比。
 
 **两条规则。**
 
@@ -301,7 +305,8 @@ Copilot Studio 指引：强制刚性输出格式（如 *"respond only in JSON"*�
 | `gross_weight_kg` | 承运商称重 > 货主申报 | 承运商按自己称的计费 |
 | `chargeable_weight_kg` | **只认承运商** | 它是算出来的,重算它就是审计本身 |
 | `incoterm` | **must_agree** | PO 是**约定**,商业发票是**已执行**。不一致不是算错钱,是**这笔费用该不该进我方账** |
-| `shipper_address` | **只认货主单证** | 承运商单证的地址栏是货代堆场,拿它会把货解析到错误站点,静默算错前段拖车 |
+| `shipper_address` | **只认货主单证** | 承运商单证的地址栏是货代堆场。它只说明谁是发货人,**不用来定站点** |
+| `pickup_address` | 装箱单 > B/L 收货地 | 定 `origin_site_id`。港到港订舱时 B/L 收货地只是港口,所以排后面 |
 
 `incoterm` 那一行是这里**最贵的一类错误**,而且其他任何检查都够不到它。
 
@@ -452,7 +457,8 @@ POST /copilotstudio/environments/{envId}/bots/{botId}/api/makerevaluation/testse
 - [x] 单证角色、按字段的优先级阶梯、冲突不静默裁决 → `calc/shipment.py`、`config/document-precedence.yaml`、`calc/shipment_vectors.yaml`（32 项）
 - [ ] Dataverse 表 `Shipment` / `ShipmentDocument` / `ShipmentFact`（逐字段存出处，让判定可追溯）
 - [ ] `ExtractShipmentFacts` 流：从商业发票 / 装箱单 / AWB / BL / PO 取值，落 `ShipmentFact`
-- [ ] 把 `shipper_address` 接到 D1⁶ 的 `origin_site_id`（**这是让 D1⁶ 落地的来源**）
+- [x] 提货地 → `origin_site_id`（**不是** `shipper_address`）→ `calc/shipment.py` 的 `origin_site`
+- [x] 先核报价单本身:逐行乘法、换算、合计,港口、箱型箱量、有效期 → `calc/quote_check.py`、`calc/quote_vectors.yaml`
 - [ ] PO 接入：只回答「Incoterm 是否与约定一致」，不参与计费核对
 
 **Phase 3 — 事实层（1 个月+）**

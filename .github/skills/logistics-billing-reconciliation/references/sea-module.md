@@ -13,6 +13,22 @@ If a dedicated RFQ or quote is provided:
 - Any charge not present in the quote → ❓ (flag and ask for explanation)
 - Any charge exceeding the quoted amount → ❌ (discrepancy)
 
+**Audit the quote before trusting it.** An invoice that equals its quote only proves the carrier
+copied the quote. Check, in this order:
+
+| Check | How | Verdict if it fails |
+|---|---|---|
+| Each line | `unit rate × quantity = line amount` | ❌ name the line |
+| Each conversion | `line amount × quoted exchange rate = converted amount` (±0.01) | ❌ name the line |
+| Total | sum of the printed lines | ❌ |
+| Ports, container type and count | quote vs **bill of lading**, not vs the invoice | ❌ the quote is for a different shipment |
+| Validity | shipped-on-board date falls inside the quote's validity | ❓ which price governs |
+| Conditional charges | "if required", "after N free days", "optional" | ❓ ask for the evidence that the condition was met |
+| Location-specific charges | a fee that exists only at certain ports, on a shipment that did not use them | ❌ e.g. Pier Pass is a Los Angeles / Long Beach fee |
+| Round-trip conversion | charges quoted in the invoice currency but converted through another one | ❓ state the difference; the quote's terms may allow it |
+
+If an input for a check is missing, say the check was not done. Do not report it as passed.
+
 If no quote is available:
 > "Please share the original quote or rate card for this shipment. Without it I can't verify the billed rates."
 

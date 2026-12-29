@@ -5,9 +5,9 @@ The freight invoice is often the thinnest document in the file. The weights,
 the dimensions, the piece count, the Incoterm and the shipper's address are on
 the commercial invoice, the packing list, the AWB or B/L, and the PO -- which
 is how a charge can still be checked when the invoice itself says almost
-nothing, and how `origin_site_id` gets a value at all, since the pickup address
-is in the shipper block of the commercial invoice rather than on the carrier's
-bill.
+nothing, and how `origin_site_id` gets a value at all, from where the documents
+say the goods were collected. That is NOT the shipper's address: see
+origin_site below.
 
 Two rules make this safe, and they are the whole module.
 
@@ -34,6 +34,7 @@ from dataclasses import dataclass
 
 import yaml
 
+import sites as SITES
 from reference import to_milli
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -222,6 +223,76 @@ def _settle(field: str, spec: dict, mine: list[Fact], evidence: list[Fact]) -> d
 def _cite(fact: Fact) -> dict:
     return {"document": fact.document, "line": fact.source_line,
             "role": fact.role}
+
+
+def load_origin_rule(source=PRECEDENCE_PATH) -> dict:
+    """Which field names the pickup place, and who is believed about it."""
+    if isinstance(source, (str, pathlib.Path)):
+        source = yaml.safe_load(pathlib.Path(source).read_text(encoding="utf-8")) or {}
+    rule = (source or {}).get("origin_site") or {}
+    if not rule.get("field") or not rule.get("ladder"):
+        raise ShipmentError("origin_site needs a field and a ladder")
+    if NEVER_AUTHORITATIVE & set(rule["ladder"]):
+        raise ShipmentError("origin_site: the document being audited cannot be "
+                            "evidence about itself")
+    return rule
+
+
+def origin_site(facts: list[Fact], site_index: dict, rule: dict | None = None) -> dict:
+    """The site the goods were collected from, or why it is not known.
+
+    Reads the pickup place only -- "shipped from" on a packing list, place of
+    receipt on a B/L -- and never the shipper's address. The shipper is a legal
+    party. In a drop shipment it is a sales office in another country, or a head
+    office, while the goods leave a factory or a packer's yard; resolving its
+    address would price the pickup from a place no truck went to.
+
+    Documents are compared by the SITE they resolve to, not by their text, since
+    one writes a street address and another only a city.
+
+    Outcomes: resolved, unknown (stated but not registered), ambiguous (the
+    words name several sites), conflict (one rank, two sites), absent.
+    """
+    rule = rule or load_origin_rule()
+    stated = [f for f in facts
+              if f.field == rule["field"] and f.role in rule["ladder"]]
+    if not stated:
+        misplaced = [f for f in facts if f.field == "shipper_address"]
+        return {"outcome": "absent", "site_id": None, "source": None,
+                "findings": [{
+                    "kind": "no_pickup_place", "field": rule["field"],
+                    "detail": "only the shipper's address is stated, and that is "
+                              "not where the goods were collected" if misplaced
+                              else "no document states where the goods were collected",
+                }]}
+
+    read = [(f, SITES.describe(str(f.value), site_index)) for f in stated]
+    findings = [{"kind": f"site_{d['outcome']}", "field": rule["field"],
+                 "detail": f"{f.document}: {d['reason']}"}
+                for f, d in read if d["outcome"] != "resolved"]
+    placed = [(f, d["site_id"]) for f, d in read if d["site_id"]]
+    if len({s for _, s in placed}) > 1:
+        findings.append({
+            "kind": "documents_disagree", "field": rule["field"],
+            "detail": "; ".join(f"{f.document} says {f.value!r} ({s})"
+                                for f, s in placed)})
+
+    for role in rule["ladder"]:
+        rung = [(f, d) for f, d in read if f.role == role]
+        if not rung:
+            continue
+        found = {d["site_id"] for _, d in rung if d["site_id"]}
+        if len(found) > 1:
+            return {"outcome": "conflict", "site_id": None, "source": None,
+                    "findings": findings}
+        if found:
+            fact = next(f for f, d in rung if d["site_id"])
+            return {"outcome": "resolved", "site_id": found.pop(),
+                    "source": _cite(fact), "findings": findings}
+        # The best-placed document names a place we cannot identify. Falling
+        # to a lower rung would answer with the port when the pickup was not.
+        return {"outcome": rung[0][1]["outcome"], "site_id": None,
+                "source": None, "findings": findings}
 
 
 def reconcile_all(facts: list[Fact], precedence: dict) -> dict:
