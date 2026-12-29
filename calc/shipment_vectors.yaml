@@ -78,9 +78,8 @@ reconcile:
     expect: {outcome: resolved, value: CIF, source: purchase_order}
     findings: []
 
-  # Feeds origin_site_id. A carrier document's address block is the
-  # forwarder's depot, so taking it would resolve to the wrong site.
-  - name: the pickup address comes from the shipper's own documents
+  # A legal party, not the pickup place: see origin_site below for that.
+  - name: the shipper's address comes from the shipper's own documents
     field: shipper_address
     facts:
       - [shipper_address, "No.5 Xinhua Road, Wuxi", commercial_invoice, "CI-881"]
@@ -88,7 +87,7 @@ reconcile:
              source: commercial_invoice}
     findings: []
 
-  - name: an address only a carrier document gives cannot settle the site
+  - name: a carrier document cannot settle who the shipper is
     field: shipper_address
     facts:
       - [shipper_address, "DGF Shanghai Depot, Bldg 7", awb, "MAWB 160-44444444"]
@@ -109,6 +108,74 @@ reconcile:
       - [gross_weight_kg, 980.0, packing_list, "PL-887"]
     expect: {outcome: absent, value: null, source: null}
     findings: []
+
+# Runs against the registry in site_vectors.yaml.
+origin_site:
+  - name: a packing list says where the goods left from
+    facts:
+      - [pickup_address, "No.5 Xinhua Rd., Wuxi, Jiangsu", packing_list, "PL-900"]
+    expect: {outcome: resolved, site_id: cn_wuxi_01, source: packing_list}
+    findings: []
+
+  # The shipper on a drop shipment is a sales office. No truck went there.
+  - name: the shipper's address is never used as the pickup place
+    facts:
+      - [shipper_address, "12 Mill St, Stockport", commercial_invoice, "CI-901"]
+    expect: {outcome: absent, site_id: null, source: null}
+    findings: [no_pickup_place]
+
+  - name: with both stated, the pickup place decides and the shipper does not
+    facts:
+      - [shipper_address, "12 Mill St, Stockport", commercial_invoice, "CI-902"]
+      - [pickup_address, Wuxi, packing_list, "PL-902"]
+    expect: {outcome: resolved, site_id: cn_wuxi_01, source: packing_list}
+    findings: []
+
+  - name: two spellings of one site agree
+    facts:
+      - [pickup_address, "No.5 Xinhua Road, Wuxi, Jiangsu", packing_list, "PL-903"]
+      - [pickup_address, WUXI, house_bill_of_lading, "HBL-903"]
+    expect: {outcome: resolved, site_id: cn_wuxi_01, source: packing_list}
+    findings: []
+
+  - name: the packing list outranks the place of receipt, and the difference is reported
+    facts:
+      - [pickup_address, Wuxi, packing_list, "PL-904"]
+      - [pickup_address, "88 Pudong Avenue, Shanghai", house_bill_of_lading, "HBL-904"]
+    expect: {outcome: resolved, site_id: cn_wuxi_01, source: packing_list}
+    findings: [documents_disagree]
+
+  - name: the place of receipt is used when no packing list states one
+    facts:
+      - [pickup_address, Wuxi, house_bill_of_lading, "HBL-905"]
+    expect: {outcome: resolved, site_id: cn_wuxi_01, source: house_bill_of_lading}
+    findings: []
+
+  - name: an unregistered pickup place does not fall back to the port
+    facts:
+      - [pickup_address, Suzhou, packing_list, "PL-906"]
+      - [pickup_address, "88 Pudong Avenue, Shanghai", house_bill_of_lading, "HBL-906"]
+    expect: {outcome: unknown, site_id: null, source: null}
+    findings: [site_unknown]
+
+  - name: words that name two sites stay ambiguous
+    facts:
+      - [pickup_address, Shanghai, packing_list, "PL-907"]
+    expect: {outcome: ambiguous, site_id: null, source: null}
+    findings: [site_ambiguous]
+
+  - name: two documents of one rank naming two sites is a conflict
+    facts:
+      - [pickup_address, Wuxi, packing_list, "PL-908"]
+      - [pickup_address, Stockport, commercial_invoice, "CI-908"]
+    expect: {outcome: conflict, site_id: null, source: null}
+    findings: [documents_disagree]
+
+  - name: the bill being audited cannot say where the goods were collected
+    facts:
+      - [pickup_address, Wuxi, freight_invoice, "INV-909"]
+    expect: {outcome: absent, site_id: null, source: null}
+    findings: [no_pickup_place]
 
 errors:
   - name: an unknown document type cannot have its authority guessed

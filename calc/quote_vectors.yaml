@@ -1,0 +1,92 @@
+# Quote vectors. Every figure here is invented.
+#
+# The quote is audited before the invoice is compared with it: an invoice equal
+# to a wrong quote is a wrong invoice that looks right.
+
+base:
+  quote:
+    origin_port: DEHAM
+    destination_port: BRSSZ
+    container_type: 40HC
+    container_count: 2
+    valid_from: "2026-03-01"
+    valid_to: "2026-03-31"
+    fx_rate: 1.25
+    total: 5125.00
+    lines:
+      - {item: Ocean freight, unit_rate: 2000, quantity: 2, amount: 4000, converted: 5000}
+      - {item: Documentation, unit_rate: 100, quantity: 1, amount: 100, converted: 125}
+  shipment:
+    origin_port: DEHAM
+    destination_port: BRSSZ
+    container_type: 40HC
+    container_count: 2
+    shipment_date: "2026-03-15"
+
+# quote / shipment override the base; lines, when given, replace it whole.
+cases:
+  - name: a quote that adds up and prices this shipment
+    expect: {outcome: reliable, findings: [], corrected_total: "5125.00"}
+
+  # The totals agree with each other, so comparing the invoice to the quote
+  # passes. Only recomputing the line finds it.
+  - name: a mis-converted line is found although the total adds up
+    quote:
+      total: 5170.00
+      lines:
+        - {item: Ocean freight, unit_rate: 2000, quantity: 2, amount: 4000, converted: 5000}
+        - {item: Documentation, unit_rate: 100, quantity: 1, amount: 100, converted: 170}
+    expect: {outcome: discrepancy, findings: [line_conversion], variance: "45",
+             corrected_total: "5125.00"}
+
+  - name: unit times quantity is wrong
+    quote:
+      fx_rate: null
+      total: 4300
+      lines:
+        - {item: Ocean freight, unit_rate: 2000, quantity: 2, amount: 4200}
+        - {item: Documentation, unit_rate: 100, quantity: 1, amount: 100}
+    expect: {outcome: discrepancy, findings: [line_arithmetic], corrected_total: "4100.00"}
+
+  - name: the lines are right and the total is not
+    quote: {total: 5225.00}
+    expect: {outcome: discrepancy, findings: [total], corrected_total: "5125.00"}
+
+  - name: one cent of conversion rounding is not a finding
+    quote:
+      fx_rate: 1.3333
+      total: 13.34
+      lines:
+        - {item: Fee, unit_rate: 10, quantity: 1, amount: 10, converted: 13.34}
+    expect: {outcome: reliable, findings: []}
+
+  - name: the quote prices another port of loading
+    quote: {origin_port: DEBRV}
+    expect: {outcome: discrepancy, findings: [port_of_loading]}
+
+  - name: shipped after the quote expired
+    shipment: {shipment_date: "2026-04-02"}
+    expect: {outcome: discrepancy, findings: [expired]}
+
+  - name: the last day of validity still counts
+    shipment: {shipment_date: "2026-03-31"}
+    expect: {outcome: reliable, findings: []}
+
+  - name: wrong port, expired and one container more, all reported at once
+    quote: {origin_port: DEBRV}
+    shipment: {shipment_date: "2026-04-02", container_count: 3}
+    expect: {outcome: discrepancy, findings: [container_count, expired, port_of_loading]}
+
+  # Not stated is not the same as matched.
+  - name: a missing port of loading is reported as unchecked
+    shipment: {origin_port: null}
+    expect: {outcome: incomplete, findings: [], not_checked: [port_of_loading]}
+
+  - name: a lump-sum quote cannot be recomputed, and says so
+    quote: {lines: []}
+    expect: {outcome: incomplete, findings: [], not_checked: [lines], corrected_total: null}
+
+  - name: converted figures with no stated exchange rate cannot be checked
+    quote: {fx_rate: null}
+    expect: {outcome: incomplete, findings: [],
+             not_checked: [Ocean freight, Documentation], corrected_total: null}

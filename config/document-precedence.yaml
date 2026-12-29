@@ -60,11 +60,24 @@ fields:
     rule: highest_authority
     ladder: [shipper_declaration]
     note: >
-      Only the shipper's own documents. A carrier document's address block is
-      routinely the forwarder's own depot, and taking it would resolve the
-      shipment to the wrong origin site -- mispricing the pre-carriage leg
-      silently, which is the failure design.md D1-6 exists to prevent.
+      Only the shipper's own documents: a carrier document's address block is
+      routinely the forwarder's own depot. This names a legal party, NOT where
+      the goods were collected, so it never settles the origin site -- see
+      origin_site below.
 
   consignee_address:
     rule: highest_authority
     ladder: [shipper_declaration]
+
+# Where the goods were collected, which is what prices the pickup leg.
+#
+# Kept apart from the fields above because it is compared by the site it
+# resolves to (calc/sites.py), not by its text: one document writes a street
+# address and another only the city.
+#
+# Facts for it come from "shipped from" on a packing list and place of receipt
+# on a B/L. The packing list goes first because, on a port-to-port booking, the
+# place of receipt is just the port.
+origin_site:
+  field: pickup_address
+  ladder: [shipper_declaration, carrier_measurement]

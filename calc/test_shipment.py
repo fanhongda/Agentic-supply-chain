@@ -7,6 +7,7 @@ import pytest
 import yaml
 
 import shipment as S
+import sites as SITES
 
 V = yaml.safe_load((pathlib.Path(__file__).parent / "shipment_vectors.yaml")
                    .read_text(encoding="utf-8"))
@@ -77,3 +78,24 @@ def test_reconcile_all_covers_every_field_in_the_table():
     out = S.reconcile_all([], P)
     assert set(out) == set(P)
     assert all(o["outcome"] == "absent" for o in out.values())
+
+
+# --- origin site -----------------------------------------------------------------
+
+SITE_INDEX = SITES.load_registry(yaml.safe_load(
+    (pathlib.Path(__file__).parent / "site_vectors.yaml").read_text(encoding="utf-8"))["registry"])
+
+
+@pytest.mark.parametrize("v", V["origin_site"], ids=[v["name"] for v in V["origin_site"]])
+def test_origin_site(v):
+    out = S.origin_site(facts_of(v["facts"]), SITE_INDEX)
+    exp = v["expect"]
+    assert out["outcome"] == exp["outcome"], out
+    assert out["site_id"] == exp["site_id"]
+    assert (out["source"] or {}).get("document") == exp["source"]
+    assert sorted(f["kind"] for f in out["findings"]) == sorted(v["findings"]), out
+
+
+def test_origin_rule_refuses_the_audited_bill():
+    with pytest.raises(S.ShipmentError, match="evidence about itself"):
+        S.load_origin_rule({"origin_site": {"field": "pickup_address", "ladder": ["claim"]}})

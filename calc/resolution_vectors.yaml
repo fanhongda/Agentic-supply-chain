@@ -258,6 +258,31 @@ resolve_rate:
     expect: {outcome: ambiguous, candidates: [rc-dhl-hk-de, rc-draft-quote],
              pending_candidates: [rc-draft-quote]}
 
+  # --- more than one dimension off ---------------------------------------------
+
+  - name: wrong lane and wrong period names both, not "no contract"
+    query: {carrier_id: dhl_express, entity_id: acme_hk, service: EXPRESS,
+            lane_key: CN5-FR3, currency: USD, shipment_date: "2027-03-05"}
+    expect: {outcome: no_match, gap_reason: several_mismatches,
+             mismatched_dimensions: [shipment_date, lane_key]}
+
+  - name: a cited quote for another lane and period says so
+    query: {carrier_id: meridian, entity_id: acme_eu, service: FCL,
+            lane_key: CNNGB-NLRTM, currency: USD, shipment_date: "2026-05-20",
+            quote_ref: ML-Q-26-0881}
+    expect: {outcome: no_match, gap_reason: quote_mismatch,
+             mismatched_dimensions: [shipment_date, lane_key],
+             candidates: [rc-spot-shanghai-rtm]}
+
+  # The annex covers this shipment, but the invoice was priced from the quote.
+  - name: an expired cited quote is not silently replaced by the annex
+    query: {carrier_id: meridian, entity_id: acme_eu, service: FCL,
+            lane_key: CNSHA-NLRTM, currency: USD, shipment_date: "2026-05-20",
+            quote_ref: ML-Q-26-0881}
+    expect: {outcome: no_match, gap_reason: quote_mismatch,
+             mismatched_dimensions: [shipment_date],
+             candidates: [rc-spot-shanghai-rtm]}
+
 # Candidates that price the whole invoice identically need no human. Amounts are
 # integer cents per charge; null means the row could not price the invoice.
 settle_by_amount:
@@ -324,6 +349,8 @@ gap_key_stability:
     same: false
 
 routing:
+  - {reason: several_mismatches, owner: logistics_procurement, sla_business_days: 3}
+  - {reason: quote_mismatch, owner: logistics_procurement, sla_business_days: 2}
   - {reason: no_rate_for_date, owner: logistics_procurement, sla_business_days: 1}
   - {reason: draft_only, owner: rate_reviewer, sla_business_days: 1}
   - {reason: no_carrier_alias, owner: rate_entry, sla_business_days: 2}

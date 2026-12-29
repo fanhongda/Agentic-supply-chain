@@ -31,6 +31,13 @@ GAP_REASONS = (
     "no_carrier_alias", "no_contract", "no_lane", "no_service", "no_currency",
     "no_rate_for_date", "ambiguous", "draft_only", "rate_conflict",
     "no_surcharge_basis", "no_origin_site",
+    # A rate exists for this carrier and entity, but no single dimension
+    # explains the miss. Said separately from no_contract, which would send
+    # someone looking for a contract that is on file.
+    "several_mismatches",
+    # The invoice cites a quote we hold, and that quote does not cover this
+    # shipment: another port, another period.
+    "quote_mismatch",
 )
 
 
@@ -142,6 +149,15 @@ def resolve_rate(q: Query, rows: list[RateRow]) -> dict:
             return _resolved(pinned[0], matched, q, pinned_by_quote=True)
         if pinned:
             return _ambiguous(pinned, matched, q, rivals)
+        # The invoice names the quote it was priced from. If we hold it and it
+        # does not fit, that IS the finding; resolving to a contract rate
+        # instead would check the invoice against a price nobody claimed.
+        if not rivals:
+            cited = [r for r in rows if r.quote_ref == q.quote_ref
+                     and r.status in ("approved", *PENDING_STATUSES)
+                     and _same_parties(r, q)]
+            if cited:
+                return _mismatch("quote_mismatch", cited, matched, q)
 
     # A spot quote is agreed for one shipment, so an UNREFERENCED one must not
     # win on precedence alone -- that would silently apply another shipment's
@@ -209,12 +225,49 @@ def resolve_rate(q: Query, rows: list[RateRow]) -> dict:
                 "trace": {"counts_by_layer": counts, "relaxed_dimension": dim},
             }
 
+    # No single dimension explains it. If this carrier and entity do have rates,
+    # say which dimensions the nearest one misses on.
+    on_file = [r for r in rows if r.status == "approved" and _same_parties(r, q)]
+    if on_file:
+        return _mismatch("several_mismatches", on_file, matched, q)
+
     return {
         "outcome": "no_match",
         "rate": None,
         "candidates": [],
         "gap": _gap("no_contract", q),
         "trace": {"counts_by_layer": counts},
+    }
+
+
+def _same_parties(row: RateRow, q: Query) -> bool:
+    return (row.domain, row.carrier_id, row.entity_id) == (
+        q.domain, q.carrier_id, q.entity_id)
+
+
+def _mismatched(row: RateRow, q: Query) -> list[str]:
+    """Every dimension on which this row misses the query, in RELAX_ORDER."""
+    return [d for d in RELAX_ORDER
+            if (not _date_ok(row, q.shipment_date) if d == "shipment_date"
+                else getattr(row, d) != getattr(q, d))]
+
+
+def _mismatch(reason: str, rows: list[RateRow], matched: list[RateRow],
+              q: Query) -> dict:
+    """A gap naming what the nearest rows miss on, and what they say instead."""
+    misses = [(_mismatched(r, q), r) for r in rows]
+    dims = min((m for m, _ in misses),
+               key=lambda m: (len(m), [RELAX_ORDER.index(d) for d in m]))
+    nearest = [r for m, r in misses if m == dims]
+    counts = {}
+    for r in matched:
+        counts[r.precedence] = counts.get(r.precedence, 0) + 1
+    return {
+        "outcome": "no_match",
+        "rate": None,
+        "candidates": sorted(r.rate_card_id for r in nearest),
+        "gap": _gap(reason, q, mismatched_dimensions=dims),
+        "trace": {"counts_by_layer": counts, "mismatched_dimensions": dims},
     }
 
 
@@ -321,6 +374,9 @@ def gap_key(reason: str, q: Query) -> str:
         q.charge_type,
         q.shipment_date[:7],          # YYYY-MM
     )
+    # Two different quotes that both miss one lane are two questions.
+    if reason == "quote_mismatch":
+        parts += (q.quote_ref or "",)
     return hashlib.sha256("|".join(parts).encode()).hexdigest()[:16]
 
 
@@ -340,6 +396,8 @@ OWNERS = {
     "no_origin_site": ("rate_entry", 2),
     "no_service": ("logistics_procurement", 3),
     "no_currency": ("logistics_procurement", 3),
+    "several_mismatches": ("logistics_procurement", 3),
+    "quote_mismatch": ("logistics_procurement", 2),
 }
 
 

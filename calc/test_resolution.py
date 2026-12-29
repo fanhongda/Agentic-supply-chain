@@ -68,6 +68,8 @@ def test_resolve_rate(v):
         assert out["gap"]["reason"] == exp["gap_reason"], v["name"]
     if "relaxed_dimension" in exp:
         assert out["gap"]["relaxed_dimension"] == exp["relaxed_dimension"], v["name"]
+    if "mismatched_dimensions" in exp:
+        assert out["gap"]["mismatched_dimensions"] == exp["mismatched_dimensions"], v["name"]
     if "precedence_layer" in exp:
         assert out["trace"]["precedence_layer"] == exp["precedence_layer"], v["name"]
     if "pending_candidates" in exp:
@@ -204,3 +206,9 @@ def test_settlement_refuses_float_amounts():
 def test_settlement_leaves_other_outcomes_alone():
     out = R.resolve_rate(mkquery({**DUP, "lane_key": "nowhere"}), ROWS)
     assert R.settle_by_amount(out, lambda r: {"freight": 1}) is out
+
+
+def test_two_cited_quotes_on_one_lane_are_two_gaps():
+    a, b = ({**DUP, "quote_ref": ref} for ref in ("Q-1", "Q-2"))
+    assert R.gap_key("quote_mismatch", mkquery(a)) != R.gap_key("quote_mismatch", mkquery(b))
+    assert R.gap_key("ambiguous", mkquery(a)) == R.gap_key("ambiguous", mkquery(b))
