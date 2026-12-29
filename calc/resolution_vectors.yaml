@@ -201,6 +201,94 @@ resolve_rate:
     expect: {outcome: no_match, gap_reason: no_origin_site,
              relaxed_dimension: origin_site_id}
 
+  # --- unreviewed rows compete (rows_extra is added to the shared table) -------
+
+  - name: a draft overlapping the approved row makes it ambiguous
+    rows_extra:
+      - {rate_card_id: rc-draft-twin, carrier_id: dhl_express, entity_id: acme_hk,
+         service: EXPRESS, lane_key: CN5-DE5, currency: USD, precedence: 20,
+         effective_from: "2026-07-01", effective_to: "2026-12-31", status: draft}
+    query: {carrier_id: dhl_express, entity_id: acme_hk, service: EXPRESS,
+            lane_key: CN5-DE5, currency: USD, shipment_date: "2026-11-05"}
+    expect: {outcome: ambiguous, gap_reason: ambiguous,
+             candidates: [rc-dhl-hk-de, rc-draft-twin],
+             pending_candidates: [rc-draft-twin]}
+
+  - name: a draft for another period does not compete
+    rows_extra:
+      - {rate_card_id: rc-draft-next, carrier_id: dhl_express, entity_id: acme_hk,
+         service: EXPRESS, lane_key: CN5-DE5, currency: USD, precedence: 20,
+         effective_from: "2027-01-01", effective_to: "2027-12-31", status: draft}
+    query: {carrier_id: dhl_express, entity_id: acme_hk, service: EXPRESS,
+            lane_key: CN5-DE5, currency: USD, shipment_date: "2026-11-05"}
+    expect: {outcome: resolved, rate_card_id: rc-dhl-hk-de}
+
+  - name: a draft tariff below the contract layer could never win, so it is ignored
+    rows_extra:
+      - {rate_card_id: rc-draft-tariff, carrier_id: dhl_express, entity_id: acme_hk,
+         service: EXPRESS, lane_key: CN5-DE5, currency: USD, precedence: 30,
+         effective_from: "2026-07-01", effective_to: "2026-12-31", status: in_review}
+    query: {carrier_id: dhl_express, entity_id: acme_hk, service: EXPRESS,
+            lane_key: CN5-DE5, currency: USD, shipment_date: "2026-11-05"}
+    expect: {outcome: resolved, rate_card_id: rc-dhl-hk-de}
+
+  - name: a rejected or superseded twin does not compete
+    rows_extra:
+      - {rate_card_id: rc-rejected-twin, carrier_id: dhl_express, entity_id: acme_hk,
+         service: EXPRESS, lane_key: CN5-DE5, currency: USD, precedence: 20,
+         effective_from: "2026-07-01", effective_to: "2026-12-31", status: rejected}
+      - {rate_card_id: rc-superseded-twin, carrier_id: dhl_express, entity_id: acme_hk,
+         service: EXPRESS, lane_key: CN5-DE5, currency: USD, precedence: 20,
+         effective_from: "2026-07-01", effective_to: "2026-12-31", status: superseded}
+    query: {carrier_id: dhl_express, entity_id: acme_hk, service: EXPRESS,
+            lane_key: CN5-DE5, currency: USD, shipment_date: "2026-11-05"}
+    expect: {outcome: resolved, rate_card_id: rc-dhl-hk-de}
+
+  # The invoice names a quote that is entered but not reviewed. Falling through
+  # to the annex would check it against a rate the invoice says does not apply.
+  - name: a cited quote still in review is not silently replaced by the annex
+    rows_extra:
+      - {rate_card_id: rc-draft-quote, carrier_id: dhl_express, entity_id: acme_hk,
+         service: EXPRESS, lane_key: CN5-DE5, currency: USD, precedence: 10,
+         effective_from: "2026-11-01", effective_to: "2026-11-30",
+         quote_ref: DHL-Q-77, status: in_review}
+    query: {carrier_id: dhl_express, entity_id: acme_hk, service: EXPRESS,
+            lane_key: CN5-DE5, currency: USD, shipment_date: "2026-11-05",
+            quote_ref: DHL-Q-77}
+    expect: {outcome: ambiguous, candidates: [rc-dhl-hk-de, rc-draft-quote],
+             pending_candidates: [rc-draft-quote]}
+
+# Candidates that price the whole invoice identically need no human. Amounts are
+# integer cents per charge; null means the row could not price the invoice.
+settle_by_amount:
+  - name: identical on every charge — settled, citing a reviewed row
+    amounts: {rc-dup-a: {freight: 41250, fuel: 8250}, rc-dup-b: {freight: 41250, fuel: 8250}}
+    expect: {outcome: resolved, rate_card_id: rc-dup-a}
+
+  - name: one cent apart stays ambiguous
+    amounts: {rc-dup-a: {freight: 41250}, rc-dup-b: {freight: 41251}}
+    expect: {outcome: ambiguous}
+
+  - name: the same freight with a different pickup stays ambiguous
+    amounts: {rc-dup-a: {freight: 41250, pickup: 18850}, rc-dup-b: {freight: 41250, pickup: 12702}}
+    expect: {outcome: ambiguous}
+
+  - name: the same total split differently stays ambiguous
+    amounts: {rc-dup-a: {freight: 40000, fuel: 1000}, rc-dup-b: {freight: 39000, fuel: 2000}}
+    expect: {outcome: ambiguous}
+
+  - name: a charge only one row prices stays ambiguous
+    amounts: {rc-dup-a: {freight: 41250, pickup: 0}, rc-dup-b: {freight: 41250}}
+    expect: {outcome: ambiguous}
+
+  - name: a row that cannot be priced blocks settlement
+    amounts: {rc-dup-a: {freight: 41250}, rc-dup-b: null}
+    expect: {outcome: ambiguous}
+
+  - name: two rows that both cannot be priced are unknown, not equal
+    amounts: {rc-dup-a: null, rc-dup-b: null}
+    expect: {outcome: ambiguous}
+
 gap_key_stability:
   - name: the same gap from two different invoices produces one key
     a: {carrier_id: dhl_express, entity_id: acme_hk, service: EXPRESS,
