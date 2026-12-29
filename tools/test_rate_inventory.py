@@ -440,3 +440,74 @@ def test_nested_and_condition_differences_are_named_not_hidden(capsys):
 ])
 def test_lane_contrast_shows_only_the_part_that_differs(a, b, expected):
     assert RI.lane_contrast(row(unique_lane_id=a), row(unique_lane_id=b)) == expected
+
+
+# --- show: what was extracted for one lane ------------------------------------
+
+def _show_rows():
+    base = {"carrier_id": "acme_air", "service": "AIR", "status": "draft",
+            "effective_from": "2026-07-01", "effective_to": "2026-12-31"}
+    return [
+        {**base, "rate_card_id": "a", "lane_key": "OSL-GRU",
+         "unique_lane_id": "AIR_Oslo-NO-Sao Paulo-BR"},
+        {**base, "rate_card_id": "b", "lane_key": None,
+         "unique_lane_id": "AIR_Oslo West-NO-Sao Paulo-BR"},
+        {**base, "rate_card_id": "c", "lane_key": "OSL-GRU", "status": "superseded"},
+        {**base, "rate_card_id": "d", "lane_key": "OSL-GRU", "carrier_id": "other"},
+    ]
+
+
+def _ids(rows):
+    return [r["rate_card_id"] for r in rows]
+
+
+def test_a_lane_is_matched_exactly_and_only_for_live_rows_of_that_carrier():
+    assert _ids(RI.find_rows(_show_rows(), "acme", "AIR", lane="osl-gru")) == ["a"]
+
+
+def test_place_names_find_a_row_whose_lane_was_never_mapped():
+    assert _ids(RI.find_rows(_show_rows(), "acme", text=["oslo", "paulo"])) == ["a", "b"]
+
+
+def test_every_word_has_to_appear():
+    assert RI.find_rows(_show_rows(), "acme", text=["Oslo", "Lima"]) == []
+
+
+def test_validity_includes_both_end_days_and_admits_not_knowing():
+    row = _show_rows()[0]
+    assert RI.in_force(row, "2026-07-01") and RI.in_force(row, "2026-12-31")
+    assert RI.in_force(row, "2026-06-30") is False
+    assert RI.in_force({**row, "effective_to": None}, "2026-08-01") is None
+
+
+def _show(capsys, rows, **kw):
+    import argparse
+    args = argparse.Namespace(**{"carrier": "acme", "service": None, "lane": None,
+                                 "text": None, "date": "2026-08-01", **kw})
+    code = RI.cmd_show(rows, args)
+    return code, capsys.readouterr()
+
+
+def test_an_unreviewed_row_is_shown_as_unreviewed(capsys):
+    code, out = _show(capsys, _show_rows(), lane="OSL-GRU")
+    assert code == 0 and "nobody has checked" in out.out
+
+
+def test_a_lapsed_row_is_shown_but_must_not_price_the_shipment(capsys):
+    code, out = _show(capsys, _show_rows(), lane="OSL-GRU", date="2026-03-01")
+    assert code == 1 and "must not price this shipment" in out.out
+
+
+def test_two_rows_in_force_are_never_narrowed_to_one(capsys):
+    _, out = _show(capsys, _show_rows(), text=["Oslo"])
+    assert "Do not pick one" in out.out and out.out.count("=====") >= 2
+
+
+def test_a_miss_says_how_to_look_further(capsys):
+    code, out = _show(capsys, _show_rows(), lane="OSL-LIM")
+    assert code == 1 and "--text" in out.out
+
+
+def test_a_lane_and_a_real_date_are_required(capsys):
+    assert _show(capsys, _show_rows())[0] == 2
+    assert _show(capsys, _show_rows(), lane="OSL-GRU", date="1 Aug")[0] == 2

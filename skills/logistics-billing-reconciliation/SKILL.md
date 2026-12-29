@@ -78,7 +78,26 @@ def extract_pdf(path):
 - Packing list (required — for weight and dimensions per piece)
 - Quote or rate card (required for rate verification)
 
-**If the quote or rate card is missing**, say:
+**If the quote or rate card is missing**, look for it before asking. Where the workspace has a
+`rate-drafts/` folder, search it with the carrier, the lane and the **shipment** date:
+
+```bash
+python tools/rate_inventory.py list
+python tools/rate_inventory.py show --carrier acme_air --service AIR --lane OSL-GRU --date 2026-08-20
+python tools/rate_inventory.py show --carrier acme_air --text Oslo "Sao Paulo" --date 2026-08-20
+```
+
+`list` gives the carrier ids. Use `--text` when `--lane` finds nothing: a row whose lane was never
+mapped is only findable by name. Then:
+
+- **A `draft` row has not been checked by a person.** Fill in Expected and Variance from it, keep
+  the line ❓, and write "unreviewed draft" with the file and source page, so the reader knows what
+  to open. Only an `approved` row, or the card itself, supports ✅ or ❌.
+- **More than one row in force** → give the figure under each and ask which applies.
+- **Nothing in force on the shipment date** → say so. Do not price from another period.
+- Say in the report that you looked, and what you searched for.
+
+If there is no such folder, or it holds nothing for the lane, say:
 
 > "I need the original quote or rate card to verify the billed amounts. Please share the document, or paste the key rates as text. If you have a RAG system set up with rate data, I can query it instead."
 
@@ -189,6 +208,11 @@ expected figure (inputs, basis, rate, effective date), and why it's wrong.]
   shows the invoice multiplies correctly, so the line is ❓ ("arithmetic checked, rate not
   verified"), never ✅. A third party's receipt proves what the carrier paid, not that the
   contract lets it be passed on, so it needs that term too.
+- **An AWB or B/L amount is not an agreed rate.** It is what one agent declared. Compare it, and
+  report a difference as a question, but it does not authorise a charge.
+- **One open question does not turn every line ❓.** A line that matches the rate card is ✅ in the
+  card's currency, even when the exchange rate or another line is unverified. Give the exchange
+  rate its own row.
 - **Billed above a rate the contract or quote states → ❌**, not ❓. Ask for the justification as
   well, but the variance is already established.
 - **Matches a contract or quote rate → ✅** with an expected figure. Do not leave `?` when the rate
@@ -199,7 +223,22 @@ expected figure (inputs, basis, rate, effective date), and why it's wrong.]
 - **Tax may be split into parts** that are each rounded (two halves of 9%), so one minor unit of
   difference from a single 18% computation is not a finding.
 - **Converted charges:** name the source and date of the exchange rate. If neither is on file, say
-  the rate was not verified, once, for all the lines that use it.
+  the rate was not verified, once, for all the lines that use it. Where a published reference rate
+  for the invoice date is available, give the difference as a percentage and as an amount, tax
+  included. A mark-up is a finding only if the contract does not allow it, so ask for that term.
+- **A lump sum with no stated basis:** divide it by the billed weight, volume or container count.
+  A round result, such as exactly 0.10 per kg, is a hint about which rate to look for. Offer it as
+  a hint, never as the expected figure.
+
+### Several invoices for one shipment
+
+Forwarders often bill freight and local charges separately. When two invoices share a HAWB or B/L,
+reconcile them **together**, in one report:
+
+- List every charge on the transport document and say which invoice carries it, or none.
+- Look for the same charge billed on both.
+- Give one combined total. A charge on neither invoice may still arrive later, or belong to the
+  other party.
 
 End the table with the **total amount in dispute**, tax included.
 
