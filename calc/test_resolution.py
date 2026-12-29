@@ -54,7 +54,8 @@ def test_resolve_carrier(v):
 
 @pytest.mark.parametrize("v", V["resolve_rate"], ids=ids("resolve_rate"))
 def test_resolve_rate(v):
-    out = R.resolve_rate(mkquery(v["query"]), ROWS)
+    extra = [R.RateRow(**r) for r in v.get("rows_extra", [])]
+    out = R.resolve_rate(mkquery(v["query"]), ROWS + extra)
     exp = v["expect"]
     assert out["outcome"] == exp["outcome"], f"{v['name']}: {out}"
 
@@ -69,6 +70,8 @@ def test_resolve_rate(v):
         assert out["gap"]["relaxed_dimension"] == exp["relaxed_dimension"], v["name"]
     if "precedence_layer" in exp:
         assert out["trace"]["precedence_layer"] == exp["precedence_layer"], v["name"]
+    if "pending_candidates" in exp:
+        assert out["trace"]["pending_candidates"] == exp["pending_candidates"], v["name"]
     if "pinned_by_quote" in exp:
         assert out["trace"]["pinned_by_quote"] == exp["pinned_by_quote"], v["name"]
 
@@ -149,3 +152,55 @@ def test_unreferenced_spot_quote_is_never_applied_silently():
     )
     assert pinned["outcome"] == "resolved"
     assert pinned["rate"].rate_card_id == "rc-spot-shanghai-rtm"
+
+
+# --- settling an ambiguity by amount ------------------------------------------
+
+DUP = {"carrier_id": "sf_express", "entity_id": "acme_hk", "service": "EXPRESS",
+       "lane_key": "CN-US-W", "currency": "USD", "shipment_date": "2026-11-03"}
+
+
+@pytest.mark.parametrize("v", V["settle_by_amount"], ids=ids("settle_by_amount"))
+def test_settle_by_amount(v):
+    before = R.resolve_rate(mkquery(DUP), ROWS)
+    out = R.settle_by_amount(before, lambda r: v["amounts"][r.rate_card_id])
+    assert out["outcome"] == v["expect"]["outcome"], v["name"]
+    if out["outcome"] == "resolved":
+        assert out["gap"] is None
+        assert out["rate"].rate_card_id == v["expect"]["rate_card_id"]
+        assert out["trace"]["settled_candidates"] == before["candidates"]
+    else:
+        assert out == before
+
+
+def test_settlement_cites_the_reviewed_row_not_the_draft():
+    twin = R.RateRow(**{**next(r for r in V["rows"] if r["rate_card_id"] == "rc-dhl-hk-de"),
+                        "rate_card_id": "rc-aaa-draft", "status": "draft"})
+    q = mkquery({"carrier_id": "dhl_express", "entity_id": "acme_hk",
+                 "service": "EXPRESS", "lane_key": "CN5-DE5", "currency": "USD",
+                 "shipment_date": "2026-11-05"})
+    out = R.settle_by_amount(R.resolve_rate(q, ROWS + [twin]), lambda r: {"freight": 100})
+    assert out["rate"].rate_card_id == "rc-dhl-hk-de"
+
+
+def test_rows_sharing_one_id_are_still_priced_separately():
+    """An extraction can stamp every row of a card with the card's id."""
+    base = next(r for r in V["rows"] if r["rate_card_id"] == "rc-dhl-hk-de")
+    rows = [R.RateRow(**{**base, "effective_to": end}) for end in ("2026-12-30", "2026-12-31")]
+    q = mkquery({"carrier_id": "dhl_express", "entity_id": "acme_hk",
+                 "service": "EXPRESS", "lane_key": "CN5-DE5", "currency": "USD",
+                 "shipment_date": "2026-11-05"})
+    price = {"2026-12-30": 100, "2026-12-31": 200}
+    out = R.settle_by_amount(R.resolve_rate(q, rows),
+                             lambda r: {"freight": price[r.effective_to]})
+    assert out["outcome"] == "ambiguous"
+
+
+def test_settlement_refuses_float_amounts():
+    with pytest.raises(ValueError, match="integer cents"):
+        R.settle_by_amount(R.resolve_rate(mkquery(DUP), ROWS), lambda r: {"freight": 412.5})
+
+
+def test_settlement_leaves_other_outcomes_alone():
+    out = R.resolve_rate(mkquery({**DUP, "lane_key": "nowhere"}), ROWS)
+    assert R.settle_by_amount(out, lambda r: {"freight": 1}) is out

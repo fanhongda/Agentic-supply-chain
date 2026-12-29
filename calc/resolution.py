@@ -25,6 +25,8 @@ MATCH_DIMENSIONS = ("carrier_id", "entity_id", "service", "lane_key",
 # causes and make a more useful escalation message.
 RELAX_ORDER = ("shipment_date", "lane_key", "origin_site_id", "service", "currency")
 
+PENDING_STATUSES = ("draft", "in_review")
+
 GAP_REASONS = (
     "no_carrier_alias", "no_contract", "no_lane", "no_service", "no_currency",
     "no_rate_for_date", "ambiguous", "draft_only", "rate_conflict",
@@ -130,14 +132,16 @@ def resolve_rate(q: Query, rows: list[RateRow]) -> dict:
         raise ValueError("resolve_carrier must run first")
 
     matched = [r for r in rows if r.status == "approved" and _matches(r, q)]
+    pending = [r for r in rows if r.status in PENDING_STATUSES and _matches(r, q)]
 
     # A quote reference printed on the invoice pins that spot quote directly.
     if q.quote_ref:
         pinned = [r for r in matched if r.quote_ref == q.quote_ref]
-        if len(pinned) == 1:
+        rivals = [r for r in pending if r.quote_ref == q.quote_ref]
+        if len(pinned) == 1 and not rivals:
             return _resolved(pinned[0], matched, q, pinned_by_quote=True)
-        if len(pinned) > 1:
-            return _ambiguous(pinned, matched, q)
+        if pinned:
+            return _ambiguous(pinned, matched, q, rivals)
 
     # A spot quote is agreed for one shipment, so an UNREFERENCED one must not
     # win on precedence alone -- that would silently apply another shipment's
@@ -151,8 +155,18 @@ def resolve_rate(q: Query, rows: list[RateRow]) -> dict:
     for r in matched:
         counts[r.precedence] = counts.get(r.precedence, 0) + 1
 
+    # An unreviewed row that would compete if it were approved competes now.
+    # Resolving past it is how approving half of an overlapping pair -- easy
+    # when only one of the two carries a blocking flag -- turned a visible
+    # ambiguity into a confident answer with no mention of the other price.
+    # A pending row BELOW the winning layer could never win, so it is ignored.
+    top = min((r.precedence for r in approved), default=None)
+    rivals = [] if top is None else [
+        r for r in pending
+        if r.precedence <= top or (r.quote_ref and r.quote_ref != q.quote_ref)]
+
     if unreferenced_quotes and approved:
-        out = _ambiguous(approved + unreferenced_quotes, matched, q)
+        out = _ambiguous(approved + unreferenced_quotes, matched, q, rivals)
         out["trace"]["unreferenced_quotes"] = sorted(r.rate_card_id for r in unreferenced_quotes)
         out["trace"]["note"] = (
             "a spot quote covers this lane and date but the invoice carries no "
@@ -161,14 +175,12 @@ def resolve_rate(q: Query, rows: list[RateRow]) -> dict:
         return out
 
     if approved:
-        top = min(r.precedence for r in approved)
         layer = [r for r in approved if r.precedence == top]
-        if len(layer) == 1:
+        if len(layer) == 1 and not rivals:
             return _resolved(layer[0], approved, q)
-        return _ambiguous(layer, approved, q)
+        return _ambiguous(layer, approved, q, rivals)
 
     # Nothing approved matched. Is something merely awaiting review?
-    pending = [r for r in rows if r.status in ("draft", "in_review") and _matches(r, q)]
     if pending:
         return {
             "outcome": "draft_only",
@@ -224,16 +236,65 @@ def _resolved(row: RateRow, approved: list[RateRow], q: Query,
     }
 
 
-def _ambiguous(layer: list[RateRow], approved: list[RateRow], q: Query) -> dict:
+def _ambiguous(layer: list[RateRow], approved: list[RateRow], q: Query,
+               rivals: list[RateRow] = ()) -> dict:
     counts = {}
     for r in approved:
         counts[r.precedence] = counts.get(r.precedence, 0) + 1
     return {
         "outcome": "ambiguous",
         "rate": None,
-        "candidates": sorted(r.rate_card_id for r in layer),
+        "candidates": sorted(r.rate_card_id for r in [*layer, *rivals]),
+        # The rows themselves, for settle_by_amount. Ids are not enough: an
+        # extraction can give every row of one card the same rate_card_id.
+        "candidate_rows": [*layer, *rivals],
         "gap": _gap("ambiguous", q),
-        "trace": {"precedence_layer": layer[0].precedence, "counts_by_layer": counts},
+        "trace": {
+            "precedence_layer": layer[0].precedence,
+            "counts_by_layer": counts,
+            "pending_candidates": sorted(r.rate_card_id for r in rivals),
+        },
+    }
+
+
+def settle_by_amount(out: dict, price_of) -> dict:
+    """Close an ambiguity whose candidates all price this invoice identically.
+
+    Which row applies stops mattering once every one of them expects the same
+    money, and asking a person to choose would only teach them to click past
+    the question. This is NOT a tie-break: nothing is preferred, and any
+    difference at all leaves the ambiguity standing.
+
+    price_of(row) returns {charge: integer cents} for EVERY charge on the
+    invoice, or None when the row cannot price all of them. Whole invoice, not
+    freight alone: two rows can agree on freight and differ on pickup, and the
+    row returned here goes on to be used for both. A row that cannot be priced
+    blocks settlement -- unknown is not equal.
+    """
+    if out["outcome"] != "ambiguous":
+        return out
+
+    rows = out["candidate_rows"]
+    prices = [price_of(r) for r in rows]
+    for p in prices:
+        if any(type(v) is not int for v in (p or {}).values()):
+            raise ValueError("amounts must be integer cents; comparing floats "
+                             "would decide equality on rounding noise")
+    if not all(prices) or any(p != prices[0] for p in prices[1:]):
+        return out
+
+    # Cite a reviewed row. Every ambiguity contains at least one.
+    cited = min((r for r in rows if r.status == "approved"),
+                key=lambda r: (r.precedence, r.rate_card_id))
+    return {
+        "outcome": "resolved",
+        "rate": cited,
+        "candidates": [],
+        "gap": None,
+        "trace": {**out["trace"], "pinned_by_quote": False,
+                  "settled_by": "same_amount",
+                  "settled_candidates": out["candidates"],
+                  "settled_amounts": prices[0]},
     }
 
 

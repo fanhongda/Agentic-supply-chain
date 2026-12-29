@@ -255,12 +255,36 @@ candidates = SELECT * FROM RateCard WHERE
 
 | 结果 | 条件 | 下一步 |
 |---|---|---|
-| `resolved` | 最高优先层内恰好 1 条 | 进入计算 |
+| `resolved` | 最高优先层内恰好 1 条，**且没有未审核的行与它竞争**（§6.3.1）；或全部候选对整张发票算出同样金额（§6.3.2） | 进入计算 |
 | `no_match` | 候选集为空 | 升级 `no_contract` 或 `no_rate_for_date`（按缺失维度区分） |
-| `ambiguous` | 最高优先层内 ≥ 2 条，**或**存在未被引用的临时报价 | 升级 `ambiguous`，报告列出全部候选 |
+| `ambiguous` | 最高优先层内 ≥ 2 条，**或**存在未被引用的临时报价，**或**有未审核的行与之竞争 | 先试 §6.3.2；仍不能定则升级，报告列出全部候选 |
 | `draft_only` | approved 为空，但存在同维度的 draft / in_review 行 | 升级 `draft_only` —— 告诉录入方"你的待审行正在卡发票" |
 
 `draft_only` 这个区分很有价值：它把"数据还没录"和"数据录了没审"分开，指向不同的人。
+
+#### 6.3.1 未审核的行也参与竞争
+
+两条重叠的行里只批准一条（另一条带阻断旗标时很容易发生），以前会直接用已批准的那条，
+**完全不提另一条**。现在：如果一条 `draft` / `in_review` 行一旦获批就会造成 `ambiguous`，
+那它现在就造成 `ambiguous`，并列在 `trace.pending_candidates` 里。
+
+- 优先级**低于**获胜层的待审行不算竞争，它获批了也赢不了。
+- `rejected` / `superseded` 不算。
+- 发票引用的临时报价若还在审核中，同样是 `ambiguous`，不会悄悄退回合同费率。
+
+#### 6.3.2 候选金额完全相同时自动了结
+
+`settle_by_amount`：给每个候选算出**这张发票每一项费用**的金额（整数分）。全部逐项相同，
+就返回 `resolved`，`trace.settled_by = "same_amount"`，并记下全部候选。
+
+这不是 tie-break，没有偏向任何一条：
+
+- 比**整张发票的每一项**，不只比运费。两行可能运费相同、提货费差 USD 61.50。
+- 差一分钱、多一项费用、总额相同但拆分不同，都保持 `ambiguous`。
+- 任何一条算不出来，也保持 `ambiguous`。**不知道不等于相同。**
+- 引用的一定是已审核的行。
+
+所以重叠不必先清完：不影响金额的自动通过，影响金额的等发票碰到时再由人裁决。
 
 ### 6.4 `no_match` 的细分
 
@@ -409,7 +433,8 @@ Microsoft 对三种组件的官方定义 **[A]**：
 {
   "outcome": "resolved | no_match | ambiguous | draft_only",
   "rate": { "...命中行，含 source_document / source_page / reviewed_by..." },
-  "candidates": [ "...ambiguous 时的全部候选..." ],
+  "candidates": [ "...ambiguous 时的全部候选 id..." ],
+  "candidate_rows": [ "...同上，完整的行，供 §6.3.2 逐条计价..." ],
   "gap": { "reason": "no_rate_for_date", "gap_key": "...", "relaxed_dimension": "shipment_date" },
   "trace": { "filters_applied": {...}, "precedence_layer": 20, "counts_by_layer": {"10":0,"20":2,"30":1} }
 }
