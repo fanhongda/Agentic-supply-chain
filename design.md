@@ -441,7 +441,7 @@ POST /copilotstudio/environments/{envId}/bots/{botId}/api/makerevaluation/testse
 - [x] 未审核的重叠行参与竞争；候选金额全同时自动了结 → `docs/rate-resolution.md` §6.3.1–6.3.2
 - [x] 航线规范化 + 向量 → `calc/lanes.py`、`calc/lane_vectors.yaml`（合计 **118 项 pytest，0.11 秒**）
 - [x] `pac copilot` 安装与同步手册 → `docs/pac-copilot-setup.md`
-- [x] Dataverse 建表**规格**（14 张表、列、约束、视图）→ `dataverse/tables.yaml`；在租户里建表仍待 1c 权限
+- [x] Dataverse 建表**规格**（16 张表、列、约束、视图）→ `dataverse/tables.yaml`；在租户里建表仍待 1c 权限
 - [x] Rate Librarian **skill** → `skills/rate-librarian/`（SKILL.md + 4 个 reference，590 行）
 - [ ] 把它配成 connected agent + 审核界面（需租户）
 - [ ] `ResolveCarrier` / `ResolveRate` / `RaiseGap` 三个流

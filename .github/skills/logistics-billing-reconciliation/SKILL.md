@@ -161,6 +161,27 @@ Shared references used by every module:
 
 **Always resolve a surcharge rate as of the shipment date**, not the current published rate.
 
+### Let the tool do the arithmetic
+
+Where the workspace has `tools/audit_invoices.py`, do not price the lines yourself. Read the
+documents, write down what they say, and run it. The same file then always gives the same answer,
+and a folder of them can be checked at once.
+
+1. `python tools/audit_invoices.py template` prints the shape. Write one file per invoice to
+   `trial-invoices/<invoice number>.yaml`. That folder is gitignored; put these files nowhere else.
+2. Copy figures **as printed**. Leave out a field the documents do not give; never fill in a likely
+   value. `shipment_date` is the flight or on-board date. `incoterm` comes from the commercial
+   invoice.
+3. Give `charge_type` only when the invoice line clearly is that charge on the card. If it is a
+   judgement, leave it out and let the tool report `charge_name_unknown`.
+4. Never write `human:`. It holds the person's own answer, and scoring means nothing if you fill it.
+5. `python tools/audit_invoices.py check trial-invoices/<file>.yaml`, or `batch` for the folder.
+
+Use the tool's expected amounts, variances and reasons in the report, and say which rate file they
+came from. `rate_not_reviewed` means the line stays ❓ even when the figures agree. If you believe a
+result is wrong, say so and why. Do not replace the figure. The document checks in the module file
+(weights, dimensions, dates, places, evidence for conditional charges) are still yours to do.
+
 ---
 
 ## Step 4: Produce the Reconciliation Report

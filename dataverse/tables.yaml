@@ -155,6 +155,48 @@ tables:
       - id: increasing
         rule: "min_kg strictly increasing within a rate_card_id, no gaps, no duplicates"
 
+  RateCharge:
+    purpose: >
+      The local charges a rate card prices on one lane: pickup, handling,
+      customs, delivery, storage. An extraction finds a dozen per lane, and
+      without this table they have nowhere to go, so only freight could be
+      audited. Priced by calc/pricing.py.
+    columns:
+      - {name: rate_charge_id, type: autonumber, required: true, primary_name: true}
+      - {name: rate_card_id, type: lookup, target: RateCard, required: true}
+      - {name: charge_type, type: text, len: 64, required: true}
+      - {name: basis, type: choice, required: true,
+         options: [per_shipment, per_awb, per_bl, per_kg, per_cbm, per_revenue_ton,
+                   per_teu, per_container, per_kg_plus_minimum,
+                   per_revenue_ton_plus_minimum, per_container_per_day,
+                   per_kg_per_day, per_revenue_ton_per_day]}
+      - {name: container_type, type: text, len: 16,
+         note: "one row per size when the basis is per container"}
+      - {name: value, type: decimal, precision: 4,
+         note: "null when the card gives no price; 0 only when it prints 0"}
+      - {name: minimum, type: decimal, precision: 2}
+      - {name: free_days, type: integer, note: "null + free_days_raw when it is text"}
+      - {name: free_days_raw, type: text, len: 100}
+      - {name: currency_code, type: text, len: 3}
+    constraints:
+      - id: one_price_per_charge
+        rule: "(rate_card_id, charge_type, container_type) is unique"
+        why: "two prices for one charge make it unpriceable, not a choice"
+
+  ChargeName:
+    purpose: >
+      What a forwarder's invoice calls a charge, mapped to charge_type. Matched
+      exactly; a name not listed is escalated, never guessed.
+    columns:
+      - {name: charge_name_id, type: autonumber, required: true, primary_name: true}
+      - {name: carrier_id, type: lookup, target: Carrier,
+         note: "null for a generic trade term"}
+      - {name: service, type: text, len: 64, required: true}
+      - {name: name_as_billed, type: text, len: 200, required: true}
+      - {name: charge_type, type: text, len: 64, required: true,
+         note: "two rows when one invoice line covers two charges"}
+      - {name: approved_by, type: text, len: 128}
+
   SurchargeNotice:
     purpose: A carrier surcharge rate AND the basis it is charged on.
     columns:

@@ -1,0 +1,17 @@
+# Charges the SELLER bears under each term, so an invoice sent to the BUYER
+# should not normally carry them.
+#
+# A flag for a question, not a verdict. The sales contract or the freight
+# contract can put a cost on the buyer that the term leaves with the seller, and
+# a rate card that prices the charge for this buyer is a sign that it does.
+#
+# FCA: pickup and origin handling depend on the named place, so they are not
+# listed; only export clearance is the seller's wherever delivery happens.
+
+EXW: []
+FCA: [export_customs]
+FOB: [origin_pickup, pickup_precarriage, origin_handling, origin_terminal_handling, origin_screening, export_customs]
+CFR: [freight, origin_pickup, pickup_precarriage, origin_handling, origin_terminal_handling, origin_screening, export_customs]
+CIF: [freight, origin_pickup, pickup_precarriage, origin_handling, origin_terminal_handling, origin_screening, export_customs]
+DAP: [freight, origin_pickup, pickup_precarriage, origin_handling, origin_terminal_handling, origin_screening, export_customs, destination_delivery, post_carriage]
+DDP: [freight, origin_pickup, pickup_precarriage, origin_handling, origin_terminal_handling, origin_screening, export_customs, destination_handling, destination_terminal_handling, destination_delivery, post_carriage, destination_import_customs, import_customs, import_documents]

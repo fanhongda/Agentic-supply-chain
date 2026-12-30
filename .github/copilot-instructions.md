@@ -21,6 +21,7 @@ constraint the whole design is built around.
 | `calc/vectors.yaml` | chargeable weight, weight breaks, surcharge bases, comparisons |
 | `calc/resolution_vectors.yaml` | contract and rate resolution, escalation gap keys |
 | `calc/lane_vectors.yaml` | lane key normalization |
+| `calc/pricing_vectors.yaml` | pricing every charge on a rate card row |
 | `calc/condition_vectors.yaml` | typed conditions from contract remarks |
 
 To change a rule, **change its vector first**, then the reference implementation in

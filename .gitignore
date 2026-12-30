@@ -7,3 +7,6 @@ venv/
 
 # Extracted rate drafts are commercial data and never belong in git.
 rate-drafts/
+
+# Facts read off real invoices, for trials. Commercial data, never in git.
+trial-invoices/

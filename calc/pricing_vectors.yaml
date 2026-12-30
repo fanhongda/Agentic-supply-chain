@@ -1,0 +1,111 @@
+# Pricing a rate card row. Every figure here is invented.
+#
+# The shapes are the ones extraction produces. Amounts are in the card currency.
+
+charges:
+  - name: the rate beats the minimum
+    charge: {charge_type: origin_handling, basis: per_kg_plus_minimum, per_kg: 0.2, minimum: 25}
+    measures: {billed_weight_kg: 200}
+    expect: 40.00
+  - name: the minimum beats the rate
+    charge: {charge_type: origin_handling, basis: per_kg_plus_minimum, per_kg: 0.2, minimum: 25}
+    measures: {billed_weight_kg: 60}
+    expect: 25.00
+  - name: a third decimal is rounded once, at the end
+    charge: {charge_type: security, basis: per_kg, value: 0.13}
+    measures: {billed_weight_kg: 88.5}
+    expect: 11.51
+  - name: W/M takes the revenue tons
+    charge: {charge_type: origin_pickup, basis: per_revenue_ton_plus_minimum, per_wm: 18, minimum: 30}
+    measures: {revenue_tons: 2.5}
+    expect: 45.00
+  - name: a flat charge needs no quantity
+    charge: {charge_type: export_customs, basis: per_shipment, value: 32.5}
+    measures: {}
+    expect: 32.50
+  - name: containers of two sizes are added up, HC and HQ being one box
+    charge: {charge_type: post_carriage, basis: per_container, container_rates: {20FT: 100, 40HQ: 180}}
+    measures: {containers: {20GP: 1, 40HC: 2}}
+    expect: 460.00
+  - name: storage counts only the days after free time
+    charge: {charge_type: destination_storage, basis: per_kg_per_day, per_kg_per_day: 0.05, free_days: 3}
+    measures: {billed_weight_kg: 100, days: {destination_storage: 5}}
+    expect: 10.00
+  - name: storage inside free time is nothing, and that is a real zero
+    charge: {charge_type: destination_storage, basis: per_kg_per_day, per_kg_per_day: 0.05, free_days: 3}
+    measures: {billed_weight_kg: 100, days: {destination_storage: 2}}
+    expect: 0.00
+
+  # Each of these must refuse, and say what is missing.
+  - name: no weight, no price
+    charge: {charge_type: origin_handling, basis: per_kg_plus_minimum, per_kg: 0.2, minimum: 25}
+    measures: {}
+    reason: missing_measure
+  - name: a zero is not free until the card says so
+    charge: {charge_type: export_customs, basis: per_shipment, value: 0}
+    measures: {}
+    reason: zero_on_card
+  - name: a zero the card explains as free is a price
+    charge: {charge_type: export_customs, basis: per_shipment, value: 0}
+    conditions: [{type: zero_means, value: free}]
+    measures: {}
+    expect: 0.00
+  - name: a charge already inside another line is not priced again
+    charge: {charge_type: vgm, basis: per_shipment, value: 15}
+    conditions: [{type: includes_charges, values: [vgm]}]
+    measures: {}
+    reason: included_elsewhere
+  - name: free time written as text is not read as a number
+    charge: {charge_type: destination_demurrage, basis: per_container_per_day, free_days_raw: 14 combined, container_rates: {40HQ: 90}}
+    measures: {containers: {40HC: 1}, days: {destination_demurrage: 20}}
+    reason: free_time_unclear
+  - name: a container size the card does not price
+    charge: {charge_type: post_carriage, basis: per_container, container_rates: {20FT: 100}}
+    measures: {containers: {40HC: 1}}
+    reason: no_price
+  - name: no basis is never defaulted
+    charge: {charge_type: fuel, value: 12}
+    measures: {billed_weight_kg: 100}
+    reason: no_basis
+  - name: a basis this cannot compute
+    charge: {charge_type: fuel, basis: percent, value: 12}
+    measures: {billed_weight_kg: 100}
+    reason: basis_not_supported
+  - name: a figure that is really a footnote
+    charge: {charge_type: export_customs, basis: per_shipment, value: at cost}
+    measures: {}
+    reason: unreadable_price
+  - name: a negative figure is for a person
+    charge: {charge_type: export_customs, basis: per_shipment, value: -12}
+    measures: {}
+    reason: negative_price
+
+freight:
+  - name: the shipment's own weight break
+    row: {breaks: [{min_kg: 0, rate_per_kg: 3}, {min_kg: 100, rate_per_kg: 2}]}
+    measures: {billed_weight_kg: 150}
+    expect: 300.00
+  - name: billed up to a cheaper break
+    row: {breaks: [{min_kg: 0, rate_per_kg: 3}, {min_kg: 100, rate_per_kg: 2}]}
+    measures: {billed_weight_kg: 90}
+    expect: 200.00
+  - name: the minimum charge
+    row: {minimum_charge: 80, breaks: [{min_kg: 0, rate_per_kg: 3}]}
+    measures: {billed_weight_kg: 10}
+    expect: 80.00
+  - name: a zero in the ladder is not the cheapest break
+    row: {breaks: [{min_kg: 0, rate_per_kg: 3}, {min_kg: 100, rate_per_kg: 0}]}
+    measures: {billed_weight_kg: 90}
+    reason: zero_on_card
+  - name: ocean freight per container
+    row: {container_rates: [{container_type: 20FT, ocean_freight: 700}, {container_type: 40HQ, ocean_freight: 1100}]}
+    measures: {containers: {40HC: 2}}
+    expect: 2200.00
+  - name: LCL freight on the greater of volume and weight
+    row: {per_wm: 20}
+    measures: {volume_cbm: 1.5, gross_weight_kg: 2100}
+    expect: 42.00
+  - name: a row with no freight price says so
+    row: {charges: []}
+    measures: {billed_weight_kg: 90}
+    reason: no_price
