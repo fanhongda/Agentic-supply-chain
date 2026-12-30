@@ -1,0 +1,37 @@
+# What an invoice calls a charge -> what the rate card calls it.
+#
+# Matched exactly after folding case and punctuation, never by resemblance. Two
+# forwarders use one name for different things, so a name that is not listed is
+# reported for a person to map rather than guessed.
+#
+# Only generic trade terms belong here. Names particular to a forwarder go in
+# the local charge-names.yaml beside the trial invoices, which is not committed
+# and wins over this file. A name covering two charges maps to a list.
+
+AIR:
+  freight: [freight, air freight, airfreight, freight charges, international freight]
+  origin_pickup: [pickup, pick up, pick up via truck, origin pickup]
+  origin_handling: [origin handling, origin terminal handling, org terminal handling]
+  origin_screening: [screening, security screening, origin screening, org cargo screening, origin cargo screening]
+  export_customs: [export customs clearance, export clearance, export customs]
+  destination_handling: [destination handling, destination terminal handling]
+  destination_delivery: [delivery, destination delivery]
+  destination_import_customs: [import customs clearance, import customs entry clearance]
+
+LCL:
+  freight: [freight, ocean freight, sea freight, freight charges]
+  origin_pickup: [pickup, pick up, origin pickup]
+  origin_terminal_handling: [origin terminal handling, origin terminal handling charge, othc]
+  export_customs: [export customs clearance, export clearance, export customs]
+  destination_handling: [destination handling]
+  destination_delivery: [delivery, destination delivery]
+  destination_import_customs: [import customs clearance, import customs entry clearance]
+
+FCL:
+  freight: [freight, ocean freight, sea freight, freight charges]
+  pickup_precarriage: [pickup, pick up, pre carriage, origin haulage]
+  origin_terminal_handling: [origin terminal handling, origin terminal handling charge, othc]
+  export_customs: [export customs clearance, export clearance, export customs]
+  destination_terminal_handling: [destination terminal handling, destination terminal handling charge, dthc]
+  post_carriage: [delivery, post carriage, destination haulage]
+  import_customs: [import customs clearance, import customs entry clearance]

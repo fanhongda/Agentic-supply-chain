@@ -129,8 +129,12 @@ int(formatNumber(mul(<kg>, 1000), 'F0', 'en-US'))
 | `CompareAmount` | 纯计算 | 实收 vs 期望 + 容差 → 判定符号 |
 | `RecordAudit` | Dataverse 写入 | 落档核对结果（**记录留在租户内**） |
 
+整张发票的核对再加 2 个流（2026-12-30）：`PriceRateRow`（纯计算，规则见 `calc/pricing.py`，
+向量见 `calc/pricing_vectors.yaml`）把一条费率行的运费和各项本地费用算成应收金额；
+`AuditInvoice` 逐行比较并给出原因代码，参考实现是 `calc/invoice_audit.py`。
+
 定位相关的 3 个流见 `docs/rate-resolution.md` §9：`ResolveCarrier`、`ResolveRate`、`RaiseGap`。
-合计 10 个工具，仍在编排建议的 25–30 个以内。
+合计 12 个工具，仍在编排建议的 25–30 个以内。
 
 设计原则：
 

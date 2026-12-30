@@ -7,6 +7,7 @@ A collection of agentic tools and Claude skills for supply chain operations — 
 - [`design.md`](./design.md) — architecture, and how each asset maps onto the target platform
 - [`research/2026-11-landscape.md`](./research/2026-11-landscape.md) — open-source landscape, data sources, testing approaches
 - [`evals/README.md`](./evals/README.md) — the eval suite: platform-neutral corpus, graders, how to run it
+- [`docs/trial-guide.md`](./docs/trial-guide.md) — running a batch of real invoices through `tools/audit_invoices.py`, scoring it against a person's own answers, and reading what stopped a clean result
 - [`docs/vscode-copilot-setup.md`](./docs/vscode-copilot-setup.md) — trying the skills in VS Code + GitHub Copilot agent mode: no install step for the skills themselves, a virtual environment for the checks, and what a working run looks like
 - [`docs/rate-intake.md`](./docs/rate-intake.md) — getting rates out of heterogeneous forwarder spreadsheets, standard RFQs and loose text, without losing the remarks
 - [`forwarder-profiles/`](./forwarder-profiles/) — one reviewed layout mapping per forwarder template, so a spreadsheet is interpreted once rather than re-read every renewal

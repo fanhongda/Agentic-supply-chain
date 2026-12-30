@@ -423,7 +423,7 @@ POST /copilotstudio/environments/{envId}/bots/{botId}/api/makerevaluation/testse
 - [x] 评测套件：**12 个**用例（3 正常 / 6 对抗 / 2 负样本 / 1 非触发）→ `evals/`
 - [x] **跑出 Δ 并存档** → `evals/baseline/2026-11-18-baseline.md`，**平均 Δ +0.32**，12 个用例中 10 个满分。另存了修复前那一轮（`-pre-fix.md`），它是抓出 §D1 缺陷的记录
 - [x] 平台中立语料 `evals/corpus/*.yaml` + 适配器 `evals/build.py`（Copilot Studio 适配器待 Phase 4）
-- [x] 三个前置问题已写成可直接发出的文档 → `docs/copilot-studio-prerequisites.md`。**⚠️ 仍待 IT/安全答复**，其中第 1 条决定 Phase 2 怎么写
+- [x] 环境申请清单 → `docs/copilot-studio-prerequisites.md`（2026-12-30 重写）。**⚠️ 仍待 IT/安全答复**，开发环境到位即可开工
 
 **Phase 2 — 计算层：agent flow + 共享向量（2–3 周）**
 - [x] 流设计定稿 → `docs/agent-flows.md`（7 个流、整数运算约定、逐个契约）
@@ -441,7 +441,7 @@ POST /copilotstudio/environments/{envId}/bots/{botId}/api/makerevaluation/testse
 - [x] 未审核的重叠行参与竞争；候选金额全同时自动了结 → `docs/rate-resolution.md` §6.3.1–6.3.2
 - [x] 航线规范化 + 向量 → `calc/lanes.py`、`calc/lane_vectors.yaml`（合计 **118 项 pytest，0.11 秒**）
 - [x] `pac copilot` 安装与同步手册 → `docs/pac-copilot-setup.md`
-- [x] Dataverse 建表**规格**（14 张表、列、约束、视图）→ `dataverse/tables.yaml`；在租户里建表仍待 1c 权限
+- [x] Dataverse 建表**规格**（16 张表、列、约束、视图）→ `dataverse/tables.yaml`；在租户里建表仍待 1c 权限
 - [x] Rate Librarian **skill** → `skills/rate-librarian/`（SKILL.md + 4 个 reference，590 行）
 - [ ] 把它配成 connected agent + 审核界面（需租户）
 - [ ] `ResolveCarrier` / `ResolveRate` / `RaiseGap` 三个流
