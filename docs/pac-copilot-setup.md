@@ -221,7 +221,7 @@ pac copilot push
 现有 `.github/workflows/ci.yml` 跑的是**免费、无需租户**的两项：计价规则向量与评测用例新鲜度。
 
 要做到"合并到 main 即部署到 TEST"，需要在 CI 里跑 `pac`，这需要一个**服务主体**
-（见 `docs/copilot-studio-prerequisites.md` 请求 1d）：
+（见 `docs/copilot-studio-prerequisites.md`「上线前再办的」）：
 
 ```yaml
 # 待 IT 提供服务主体后再启用

@@ -423,7 +423,7 @@ POST /copilotstudio/environments/{envId}/bots/{botId}/api/makerevaluation/testse
 - [x] 评测套件：**12 个**用例（3 正常 / 6 对抗 / 2 负样本 / 1 非触发）→ `evals/`
 - [x] **跑出 Δ 并存档** → `evals/baseline/2026-11-18-baseline.md`，**平均 Δ +0.32**，12 个用例中 10 个满分。另存了修复前那一轮（`-pre-fix.md`），它是抓出 §D1 缺陷的记录
 - [x] 平台中立语料 `evals/corpus/*.yaml` + 适配器 `evals/build.py`（Copilot Studio 适配器待 Phase 4）
-- [x] 三个前置问题已写成可直接发出的文档 → `docs/copilot-studio-prerequisites.md`。**⚠️ 仍待 IT/安全答复**，其中第 1 条决定 Phase 2 怎么写
+- [x] 环境申请清单 → `docs/copilot-studio-prerequisites.md`（2026-12-30 重写）。**⚠️ 仍待 IT/安全答复**，开发环境到位即可开工
 
 **Phase 2 — 计算层：agent flow + 共享向量（2–3 周）**
 - [x] 流设计定稿 → `docs/agent-flows.md`（7 个流、整数运算约定、逐个契约）
